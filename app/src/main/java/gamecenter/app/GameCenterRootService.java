@@ -30,7 +30,7 @@ public final class GameCenterRootService extends RootService {
         authorize();
         long token = Binder.clearCallingIdentity();
         try {
-            if (command == CoreService.Command.START && !new StartupPolicy(this).read().run()) {
+            if ((command == CoreService.Command.START || command == CoreService.Command.RESTART) && !new StartupPolicy(this).read().run()) {
                 command = CoreService.Command.STOP;
             }
             if (command == CoreService.Command.STATUS) core.onObservationChanged();
@@ -38,7 +38,8 @@ public final class GameCenterRootService extends RootService {
             Bundle b = platform.diagnostics();
             b.putString("state", state.state().name());
             b.putString("reason", state.reason());
-            b.putBoolean("readOnly", true);
+            b.putBoolean("readOnly", !platform.writesEnabled());
+            b.putString("pending", state.pending().name());
             return b;
         } catch (Exception e) {
             Bundle b = new Bundle();
@@ -50,6 +51,8 @@ public final class GameCenterRootService extends RootService {
         @Override public Bundle getDiagnostics() { return query(CoreService.Command.STATUS); }
         @Override public Bundle startDiagnostics() { return query(CoreService.Command.START); }
         @Override public Bundle stopDiagnostics() { return query(CoreService.Command.STOP); }
+        @Override public Bundle restartDiagnostics() { return query(CoreService.Command.RESTART); }
+        @Override public Bundle repairDiagnostics() { return query(CoreService.Command.REPAIR); }
     };
     @Override public IBinder onBind(Intent intent) { return api; }
     @Override public void onDestroy() {
