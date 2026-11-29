@@ -1,7 +1,8 @@
 package gamecenter.core;
 
 import java.util.*;
-import static gamecenter.core.CorePolicy.Input.*;
+import static gamecenter.core.CorePolicy.Input.NEEDS_BIND;
+import static gamecenter.core.CorePolicy.Input.VERIFIED;
 import static gamecenter.core.InputRouter.Result.*;
 
 final class InputRouterTests {
@@ -17,7 +18,7 @@ final class InputRouterTests {
             if(changeOnSecondRead&&reads==2)target=new SystemObservation.Hdmi(12,"physical:other");
             var existing=associations.get("pad");
             var route=existing==null?NEEDS_BIND:
-                target!=null&&target.uniqueId().equals(existing)&&verify?VERIFIED:CONFLICT;
+                target!=null&&target.uniqueId().equals(existing)&&verify?VERIFIED:CorePolicy.Input.CONFLICT;
             return new InputRouter.View(known,target,attached?List.of(new InputRouter.Device("pad",route)):List.of(),associations);
         }
         @Override public void add(String descriptor,String target) {adds++;associations.put(descriptor,target);}
