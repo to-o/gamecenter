@@ -160,6 +160,10 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         if(staleOnly)return CoreService.Cleanup.CHANGED;
         return router.ownedCount()==0?CoreService.Cleanup.NONE:CoreService.Cleanup.BLOCKED;
     }
+    @Override public void returnHome(int displayId, CorePolicy.Snapshot expected) throws Exception {
+        if(!writesEnabled())throw new SecurityException("read-only build");
+        ExternalDisplayActions.returnHome(displayId,expected);
+    }
     @Override public void perform(CorePolicy.Action action, CorePolicy.Snapshot expected) {
         if (!writePolicy.enabled() || expected.hdmi() == null) throw new UnsupportedOperationException("read-only diagnostic build");
         try {
