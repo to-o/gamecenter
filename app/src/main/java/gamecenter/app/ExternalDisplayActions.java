@@ -57,6 +57,19 @@ final class ExternalDisplayActions {
             default -> throw new IllegalArgumentException("unsupported action");
         }
     }
+    static void returnHome(int displayId,CorePolicy.Snapshot expected) throws Exception {
+        if(Process.myUid()!=0||!expected.unlocked()||expected.hdmi()==null
+            ||expected.hdmi().id()!=displayId||expected.frontend()!=CorePolicy.Frontend.GAME)
+            throw new SecurityException("known game HDMI required");
+        var target=new SystemObservation.Hdmi(displayId,expected.hdmi().uniqueId());
+        var d=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
+        if(!d.known()||!target.equals(d.target())
+            ||SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),displayId)!=CorePolicy.Frontend.GAME)
+            throw new IllegalStateException("game session changed");
+        if(!d.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY))))
+            throw new IllegalStateException("HDMI changed");
+        run("/system/bin/am","start","-W","--display",Integer.toString(displayId),"--windowingMode","1","-n",STAGE);
+    }
     private static void run(String... args) throws Exception {
         String[] command=new String[args.length+2];
         command[0]="/system/bin/timeout";command[1]="5";
