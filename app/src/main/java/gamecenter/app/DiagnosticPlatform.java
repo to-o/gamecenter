@@ -91,11 +91,12 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
             UserManager um=context.getSystemService(UserManager.class);
             unlocked=um!=null&&um.isUserUnlocked();
             b.putString("userUnlocked",um==null?"unknown":String.valueOf(unlocked));
+            systemReady=dependency;
             if(!dependency||!unlocked)throw new IllegalStateException("dependencies or unlock pending");
             String displayDump=SystemProbe.read(SystemProbe.Query.DISPLAY);
             SystemObservation.Displays target=SystemObservation.displays(displayDump);
             known=target.known();
-            systemReady=known;
+            // A successful platform query does not imply a recognized HDMI format.
             StringBuilder ds=new StringBuilder();
             for(Display d:displays.getDisplays()) {
                 Display.Mode m=d.getMode();
@@ -103,6 +104,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
                     .append(" / ").append(m.getPhysicalWidth()).append("x").append(m.getPhysicalHeight()).append("\n");
             }
             b.putString("displays",ds.toString());
+            if(!known)b.putString("observationError","HDMI identity not confirmed");
             if(known&&target.target()!=null) {
                 Display d=displays.getDisplay(target.target().id());
                 if(d==null||!d.isValid())throw new IllegalStateException("HDMI disappeared");
