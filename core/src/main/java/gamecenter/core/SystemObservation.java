@@ -120,6 +120,25 @@ public final class SystemObservation {
         }
         return new Associations(javaState&&end&&!invalid,Map.copyOf(entries));
     }
+    /** Resolve only an unambiguous existing Jarn Deck task on the requested display. */
+    public static Integer deckTask(String dump,int target) {
+        if(frontend(dump,target)!=CorePolicy.Frontend.DECK)return null;
+        boolean inside=false;
+        Integer task=null;
+        Pattern p=Pattern.compile("topResumedActivity=ActivityRecord\\{[^}]*? u0 jr\\.brian\\.home/jr\\.brian\\.jarnfe\\.shell\\.JarnDeckActivity t(\\d+)");
+        for(String line:dump.split("\\R")) {
+            Matcher d=TASK_DISPLAY.matcher(line);
+            if(d.matches()){inside=Integer.parseInt(d.group(1))==target;continue;}
+            if(!inside)continue;
+            Matcher m=p.matcher(line);
+            if(m.find()) {
+                int value=Integer.parseInt(m.group(1));
+                if(value<=0||(task!=null&&task!=value))return null;
+                task=value;
+            }
+        }
+        return task;
+    }
     /** Only an explicit known Jarn component or a known empty task section is classified. */
     public static CorePolicy.Frontend frontend(String dump,int target) {
         boolean inside=false, seen=false, hasActivity=false;
