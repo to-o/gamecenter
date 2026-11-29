@@ -8,11 +8,14 @@ public final class SystemObservation {
     private SystemObservation() {}
     private static final Pattern DISPLAY = Pattern.compile(
         "mBaseDisplayInfo=DisplayInfo\\{\"([^\"]*)\", displayId (\\d+),");
-    private static final Pattern UID = Pattern.compile("uniqueId \"(physical:[^\"]+)\"");
+    private static final Pattern UID = Pattern.compile("uniqueId \"((?:physical|local):[^\"]+)\"");
     private static final Pattern DEVICE = Pattern.compile("^  Device (-?\\d+): (.*)$");
     private static final Pattern FOCUS = Pattern.compile("^\\s*FocusedDisplayId:\\s*(-?\\d+)\\s*$");
     private static final Pattern TASK_DISPLAY = Pattern.compile("^Display #(\\d+) .*");
     private static final Pattern TOP = Pattern.compile("topResumedActivity=ActivityRecord\\{[^}]*? u\\d+ (\\S+) t\\d+");
+    public static boolean isPhysicalUniqueId(String value) {
+        return value!=null && value.matches("(?:physical|local):[^\\s\\\"]+");
+    }
     public record Hdmi(int id, String uniqueId) {}
     public record Displays(boolean known, Hdmi target) {}
     public record Route(String name, boolean external, String port, String uniquePort,
@@ -37,7 +40,7 @@ public final class SystemObservation {
             if (id <= 1 || !m.group(1).toLowerCase(Locale.ROOT).contains("hdmi")) continue;
             Matcher unique = UID.matcher(line);
             if (!line.contains("FLAG_TRUSTED") || !line.contains("type EXTERNAL")
-                || !line.contains("address {port=") || !unique.find())
+                || !line.contains("address {port=") || !unique.find() || !isPhysicalUniqueId(unique.group(1)))
                 return new Displays(false,null);
             targets.add(new Hdmi(id,unique.group(1)));
         }
