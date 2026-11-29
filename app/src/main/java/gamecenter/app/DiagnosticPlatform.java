@@ -27,6 +27,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     // Enable only after signed on-device authorization and independent recovery checks.
     private final WritePolicy writePolicy;
     private final InputRouter router;
+    private boolean progress;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile Runnable changed;
     private volatile Bundle latest = new Bundle();
@@ -160,16 +161,19 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         if(staleOnly)return CoreService.Cleanup.CHANGED;
         return router.ownedCount()==0?CoreService.Cleanup.NONE:CoreService.Cleanup.BLOCKED;
     }
+    @Override public boolean verifiedProgress(CorePolicy.Action action) {return action==CorePolicy.Action.BIND_INPUT&&progress;}
     @Override public void returnHome(int displayId, CorePolicy.Snapshot expected) throws Exception {
-        if(!writesEnabled())throw new SecurityException("read-only build");
+        if(!writesEnabled()||!new StartupPolicy(context).read().run())throw new SecurityException("read-only build");
         ExternalDisplayActions.returnHome(displayId,expected);
     }
     @Override public void perform(CorePolicy.Action action, CorePolicy.Snapshot expected) {
-        if (!writePolicy.enabled() || expected.hdmi() == null) throw new UnsupportedOperationException("read-only diagnostic build");
+        progress=false;
+        if (!writePolicy.enabled() || !new StartupPolicy(context).read().run() || expected.hdmi() == null) throw new UnsupportedOperationException("read-only diagnostic build");
         try {
             if (action != CorePolicy.Action.BIND_INPUT) { ExternalDisplayActions.perform(action,expected); return; }
             if(router==null)throw new IllegalStateException("input service unavailable");
             var result = router.bindOne(new SystemObservation.Hdmi(expected.hdmi().id(), expected.hdmi().uniqueId()));
+            progress=result==InputRouter.Result.CHANGED;
             if (result != InputRouter.Result.CHANGED && result != InputRouter.Result.NO_CHANGE)
                 throw new IllegalStateException("binding not verified: " + result);
         } catch (Exception e) { throw new IllegalStateException("binding failed", e); }
