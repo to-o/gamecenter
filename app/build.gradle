@@ -6,8 +6,8 @@ android {
         applicationId 'io.github.to_o.gamecenter'
         minSdk 30
         targetSdk 36
-        versionCode 3
-        versionName '0.2.1-candidate'
+        versionCode 4
+        versionName '0.2.2-candidate'
     }
     buildFeatures { aidl true; buildConfig true }
     defaultConfig {
