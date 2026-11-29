@@ -1,0 +1,17 @@
+name: Lifecycle checks
+on:
+  push:
+    branches: ["develop/core-foundation"]
+    paths: ["magisk/**", ".github/workflows/lifecycle-check.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  supervisor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate supervisor shell
+        run: |
+          sh -n magisk/service.sh
+          sh magisk/service.sh --self-test
