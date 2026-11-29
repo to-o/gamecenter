@@ -1,0 +1,6 @@
+id=gamecenter
+name=GameCenter Lifecycle Supervisor
+version=0.1.0-prototype
+versionCode=1
+author=GameCenter
+description=Experimental opt-in lifecycle supervisor; not for installation yet.
