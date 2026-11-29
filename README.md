@@ -19,6 +19,9 @@
 
 ## 当前状态
 
-设计基线已确认。`develop/core-foundation` 已实现 Java 核心策略及串行调度，GitHub Actions 的 19 项模拟平台回归测试通过。Android Root Host、实际 IPC、Magisk 启动入口及管理 APK 尚未实现或真机验证。旧设备方案继续保留，待新实现通过验收后迁移。
+设计基线已确认。`develop/core-foundation` 已实现 Java 核心策略及串行调度，GitHub Actions 的 19 项模拟平台回归测试通过。Android Root Host、AIDL 和只读诊断 APK 原型已编译通过；Magisk 生命周期监督原型已通过 14 项策略测试。固定签名、实际 Root IPC、开机自启、系统写操作及实体手柄仍待真机验收。旧设备方案继续保留，待新实现通过验收后迁移。
 
 - [核心实现及验证记录](docs/core-foundation.md)
+
+- [Root Host](docs/root-host.md)
+- [生命周期监督机制](docs/lifecycle-supervisor.md)
