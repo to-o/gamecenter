@@ -20,7 +20,7 @@ public final class CoreTests {
         Decision d = CorePolicy.evaluate(s,true,launcher,focus);
         check(d.state()==state && d.action()==action, name);
     }
-    static final class Fake implements CoreService.Platform {
+    static class Fake implements CoreService.Platform {
         volatile Snapshot snapshot;
         final AtomicInteger calls = new AtomicInteger();
         volatile boolean fail;
@@ -106,6 +106,34 @@ public final class CoreTests {
             cmd(c,START);
             awaitState(c,State.DEGRADED,3000);
             check(r.calls.get()==3,"throwing platform calls exhaust bounded retries");
+        }
+        String hdmiLine="    mBaseDisplayInfo=DisplayInfo{\"HDMI 屏幕\", displayId 11, FLAG_TRUSTED, type EXTERNAL, uniqueId \"physical:test\", address {port=1}}";
+        String internal="    mBaseDisplayInfo=DisplayInfo{\"Built-in\", displayId 0, type INTERNAL}";
+        var displays=SystemObservation.displays(internal+"\n"+hdmiLine);
+        check(displays.known()&&displays.target().id()==11,"physical HDMI detection");
+        check(!SystemObservation.displays(hdmiLine+"\n"+hdmiLine.replace("displayId 11","displayId 12")).known(),"ambiguous HDMI rejected");
+        check(!SystemObservation.displays(hdmiLine.replace("FLAG_TRUSTED","FLAG_PRIVATE")).known(),"untrusted HDMI rejected");
+        check(SystemObservation.displays(internal).known()&&SystemObservation.displays(internal).target()==null,"known absent HDMI");
+        check(!SystemObservation.displays("garbled").known(),"unrecognized display output");
+        String reader="Input Reader State (Nums of device: 1):\n  Device 17: Test Controller\n    IsExternal: true\n    AssociatedDisplayPort: <none>\n    AssociatedDisplayUniqueIdByPort: <none>\n    AssociatedDisplayUniqueIdByDescriptor: <none>\n    Sources: KEYBOARD | GAMEPAD | JOYSTICK\nInput Dispatcher State:\n  FocusedDisplayId: 0\n";
+        var obs=SystemObservation.inputs(reader);
+        check(obs.known()&&obs.focusId()==0&&obs.routes().get(17).classify("physical:test")==Input.NEEDS_BIND,"One UI unbound and separate focus");
+        check(SystemObservation.inputs(reader.replace("ByDescriptor: <none>","ByDescriptor: physical:test")).routes().get(17).classify("physical:test")==Input.VERIFIED,"descriptor readback");
+        check(SystemObservation.inputs(reader.replace("ByDescriptor: <none>","ByDescriptor: physical:other")).routes().get(17).classify("physical:test")==Input.CONFLICT,"foreign mapping protected");
+        check(SystemObservation.inputs(reader.replace("DisplayPort: <none>","DisplayPort: 1")).routes().get(17).classify("physical:test")==Input.CONFLICT,"port conflict protected");
+        check(SystemObservation.inputs(reader.replace("    AssociatedDisplayUniqueIdByDescriptor: <none>\n","")).routes().get(17).classify("physical:test")==Input.UNKNOWN,"missing association is not unbound");
+        check(!SystemObservation.inputs("garbled").known(),"unknown input dump");
+        String activities="Display #11 (activities from top to bottom):\n    topResumedActivity=ActivityRecord{123 u0 jr.brian.home/jr.brian.jarnfe.shell.JarnDeckActivity t162}\nDisplay #0 (activities from top to bottom):\n";
+        check(SystemObservation.frontend(activities,11)==Frontend.DECK,"Jarn Deck observation");
+        check(SystemObservation.frontend(activities,0)==Frontend.EMPTY,"empty display section");
+        check(SystemObservation.frontend(activities,99)==Frontend.UNKNOWN,"missing display section");
+        check(SystemObservation.frontend(activities.replace("jr.brian.home/jr.brian.jarnfe.shell.JarnDeckActivity","other.game/.Activity"),11)==Frontend.OTHER,"unclassified foreground protected");
+        Fake diagnostic=new Fake(snap(HD,Frontend.DECK,Input.NEEDS_BIND,true)) {
+            @Override public boolean writesEnabled(){return false;}
+        };
+        try(CoreService c=new CoreService(diagnostic,80)) {
+            var state=cmd(c,START);
+            check(state.pending()==Action.BIND_INPUT&&state.state()==State.DEGRADED&&diagnostic.calls.get()==0,"read-only plans never perform writes");
         }
         System.out.println("TOTAL PASS: "+passed);
     }
