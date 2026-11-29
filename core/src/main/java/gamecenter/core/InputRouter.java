@@ -28,6 +28,8 @@ public final class InputRouter {
     private final Map<String,String> owned=new HashMap<>();
     public InputRouter(Backend backend) { this.backend=Objects.requireNonNull(backend); }
     public int ownedCount() { return owned.size(); }
+    /** Snapshot only; callers must not infer system ownership from this map alone. */
+    public Map<String,String> ownedSnapshot() { return Map.copyOf(owned); }
 
     /** Bind at most one unbound descriptor. Retry/reconcile is owned by CoreService. */
     public Result bindOne(SystemObservation.Hdmi expected) throws Exception {
@@ -70,11 +72,15 @@ public final class InputRouter {
      * May be called after unplug using Java service global association readback.
      * A crash or unverifiable add is NOT automatically adopted or cleaned up.
      */
-    public Result releaseOne() throws Exception {
+    public Result releaseOne() throws Exception { return releaseOne(false); }
+    public Result releaseStaleOne() throws Exception { return releaseOne(true); }
+    private Result releaseOne(boolean staleOnly) throws Exception {
         if(owned.isEmpty())return Result.NO_CHANGE;
         View v=backend.read();
         if(!v.known())return Result.UNKNOWN;
         for(var e:new ArrayList<>(owned.entrySet())) {
+            if(staleOnly && v.target()!=null && e.getValue().equals(v.target().uniqueId())
+                && v.devices().stream().anyMatch(d -> d.descriptor().equals(e.getKey()))) continue;
             String existing=v.associations().get(e.getKey());
             if(existing==null) { owned.remove(e.getKey()); continue; }
             if(!e.getValue().equals(existing)) {
@@ -91,4 +97,15 @@ public final class InputRouter {
         }
         return Result.NO_CHANGE;
     }
+
+    /** Bounded cleanup; UNKNOWN or CONFLICT must remain visible, never pretend stop was clean. */
+    public Result releaseAll(boolean staleOnly, int limit) throws Exception {
+        if(limit<1 || limit>16)throw new IllegalArgumentException("cleanup limit");
+        for(int i=0;i<limit;i++) {
+            Result r=releaseOne(staleOnly);
+            if(r!=Result.CHANGED)return r;
+        }
+        return owned.isEmpty()?Result.NO_CHANGE:Result.NOT_VERIFIED;
+    }
 }
+
