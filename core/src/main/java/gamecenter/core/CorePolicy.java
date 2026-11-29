@@ -57,14 +57,14 @@ public final class CorePolicy {
             // One UI may reject wm size before an Activity exists; initialize frontend first.
             return new Decision(State.CONFIGURING, Action.RESTORE_LAUNCHER, "initialize Jarn");
         }
-        if (!protectedSession && !s.hdmi().displayReady())
+        if (s.frontend()==Frontend.DECK && !s.hdmi().displayReady())
             return new Decision(State.CONFIGURING, Action.APPLY_DISPLAY, "UHD logical size differs");
         if (s.input() == Input.NEEDS_BIND)
             return new Decision(State.CONFIGURING, Action.BIND_INPUT, "unassociated external gamepad");
         if (s.input() == Input.CONFLICT || s.input() == Input.UNKNOWN)
             return waitAt(State.DEGRADED, "input ownership or association uncertain");
         if (manualFocus && s.focusKnown() && !s.externalFocus()
-            && (game || s.frontend() == Frontend.DECK))
+            && s.frontend() == Frontend.DECK)
             return new Decision(State.CONFIGURING, Action.RESTORE_FOCUS, "explicit focus repair");
         if (game) return waitAt(State.GAMING, "game session retained");
         if (s.frontend() == Frontend.DECK && s.hdmi().displayReady())
