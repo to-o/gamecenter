@@ -78,7 +78,7 @@ public final class MainActivity extends Activity {
         refresh.setEnabled(remote != null && !busy);
         StartupPolicy.Value policy = new StartupPolicy(this).read();
         stop.setEnabled(!busy && (remote != null || requested || policy.run()));
-        autostart.setText(policy.auto() ? "关闭开机自启及监督" : "启用开机自启及监督");
+        autostart.setText(policy.auto() ? "关闭开机自启" : "启用开机自启");
         autostart.setEnabled(!busy && (policy.auto() || remote != null));
     }
     private boolean persist(boolean auto, boolean run) {
@@ -88,7 +88,7 @@ public final class MainActivity extends Activity {
     private void toggleAuto() {
         StartupPolicy.Value policy = new StartupPolicy(this).read();
         if (persist(!policy.auto(), policy.run())) {
-            output.setText(policy.auto() ? "已关闭自动监督。" : "已保存自启意图；需安装并验证 Magisk 启动模块。");
+            output.setText(policy.auto() ? "已关闭开机自启。" : "已保存自启意图；需安装并验证 Magisk 启动模块。");
             renderButtons();
         }
     }
