@@ -21,6 +21,7 @@ public final class GameCenterRootService extends RootService {
         if (allowedUid < 10000) throw new SecurityException("Invalid client application UID");
         platform = new DiagnosticPlatform(this);
         core = new CoreService(platform);
+        platform.register(core::onObservationChanged);
     }
     private void authorize() {
         if (Binder.getCallingUid() != allowedUid) throw new SecurityException("Unauthorized caller");
@@ -32,7 +33,8 @@ public final class GameCenterRootService extends RootService {
             if (command == CoreService.Command.START && !new StartupPolicy(this).read().run()) {
                 command = CoreService.Command.STOP;
             }
-            CoreService.Status state = core.submit(command).get(5, TimeUnit.SECONDS);
+            if (command == CoreService.Command.STATUS) core.onObservationChanged();
+            CoreService.Status state = core.submit(command).get(16, TimeUnit.SECONDS);
             Bundle b = platform.diagnostics();
             b.putString("state", state.state().name());
             b.putString("reason", state.reason());
@@ -51,6 +53,7 @@ public final class GameCenterRootService extends RootService {
     };
     @Override public IBinder onBind(Intent intent) { return api; }
     @Override public void onDestroy() {
+        if (platform != null) platform.close();
         if (core != null) core.close();
         super.onDestroy();
     }
