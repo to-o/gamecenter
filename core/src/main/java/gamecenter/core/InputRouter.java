@@ -128,6 +128,33 @@ public final class InputRouter {
         return Result.NO_CHANGE;
     }
 
+    /**
+     * Explicit recovery after the user stops dispatch and confirms exclusive routing access.
+     * Never adopts ownership or deletes a mapping that differs from the durable intent.
+     * Android provides no owner token; matching values are not proof of authorship.
+     */
+    public Result recoverUnresolvedOne() throws Exception {
+        for(var e:journal.read().entrySet()) {
+            String key=e.getKey(), target=e.getValue().target();
+            if(e.getValue().verified()&&target.equals(owned.get(key)))continue;
+            View v=backend.read();
+            if(!v.known())return Result.UNKNOWN;
+            String existing=v.associations().get(key);
+            if(existing==null||!target.equals(existing)) {
+                journal.remove(key);owned.remove(key);
+                return Result.CHANGED; // only forget the obsolete local intent
+            }
+            View check=backend.read();
+            if(!v.equals(check))return Result.UNKNOWN;
+            backend.remove(key);
+            View after=backend.read();
+            if(!after.known()||after.associations().containsKey(key))return Result.NOT_VERIFIED;
+            journal.remove(key);owned.remove(key);
+            return Result.CHANGED;
+        }
+        return Result.NO_CHANGE;
+    }
+
     /** Bounded cleanup; UNKNOWN or CONFLICT must remain visible, never pretend stop was clean. */
     public Result releaseAll(boolean staleOnly, int limit) throws Exception {
         if(limit<1 || limit>16)throw new IllegalArgumentException("cleanup limit");
