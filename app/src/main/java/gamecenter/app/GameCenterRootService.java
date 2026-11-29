@@ -35,7 +35,7 @@ public final class GameCenterRootService extends RootService {
             if ((command == CoreService.Command.START || command == CoreService.Command.RESTART) && !new StartupPolicy(this).read().run()) {
                 command = CoreService.Command.STOP;
             }
-            if (command == CoreService.Command.STOP) home.close();
+            if (command == CoreService.Command.STOP || command == CoreService.Command.RECOVER_INPUT) home.close();
             if (command == CoreService.Command.STATUS) core.onObservationChanged();
             CoreService.Status state = core.submit(command).get(16, TimeUnit.SECONDS);
             if ((command == CoreService.Command.START || command == CoreService.Command.RESTART || command == CoreService.Command.REPAIR)
@@ -60,6 +60,7 @@ public final class GameCenterRootService extends RootService {
         @Override public Bundle stopDiagnostics() { return query(CoreService.Command.STOP); }
         @Override public Bundle restartDiagnostics() { return query(CoreService.Command.RESTART); }
         @Override public Bundle repairDiagnostics() { return query(CoreService.Command.REPAIR); }
+        @Override public Bundle recoverInputIntent() { return query(CoreService.Command.RECOVER_INPUT); }
     };
     @Override public IBinder onBind(Intent intent) { return api; }
     @Override public void onDestroy() {
