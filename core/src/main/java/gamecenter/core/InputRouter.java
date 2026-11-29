@@ -7,7 +7,7 @@ import java.util.*;
  * Exclusive routing ownership is a deployment prerequisite: Android has no CAS or owner token.
  */
 public final class InputRouter {
-    public record Device(String descriptor, CorePolicy.Input route) {
+    public record Device(String descriptor, CorePolicy.Input route, String readerDescriptorTarget) {
         public Device {
             if (descriptor == null || descriptor.isBlank()) throw new IllegalArgumentException("descriptor");
             Objects.requireNonNull(route);
@@ -100,6 +100,11 @@ public final class InputRouter {
      * May be called after unplug using Java service global association readback.
      * A crash or unverifiable add is NOT automatically adopted or cleaned up.
      */
+    private static boolean readerCleared(View v,String descriptor) {
+        if(!v.known())return false;
+        List<Device> matches=v.devices().stream().filter(d->d.descriptor().equals(descriptor)).toList();
+        return matches.isEmpty() || (matches.size()==1 && "<none>".equals(matches.get(0).readerDescriptorTarget()));
+    }
     public Result releaseOne() throws Exception { return releaseOne(false); }
     public Result releaseStaleOne() throws Exception { return releaseOne(true); }
     private Result releaseOne(boolean staleOnly) throws Exception {
@@ -110,7 +115,10 @@ public final class InputRouter {
             if(staleOnly && v.target()!=null && e.getValue().equals(v.target().uniqueId())
                 && v.devices().stream().anyMatch(d -> d.descriptor().equals(e.getKey()))) continue;
             String existing=v.associations().get(e.getKey());
-            if(existing==null) { journal.remove(e.getKey()); owned.remove(e.getKey()); continue; }
+            if(existing==null) {
+                if(!readerCleared(v,e.getKey()))return Result.NOT_VERIFIED;
+                journal.remove(e.getKey()); owned.remove(e.getKey()); continue;
+            }
             if(!e.getValue().equals(existing)) {
                 journal.remove(e.getKey());
                 owned.remove(e.getKey()); // Other writer changed it; never remove.
@@ -120,7 +128,7 @@ public final class InputRouter {
             if(!v.equals(check))return Result.UNKNOWN;
             backend.remove(e.getKey());
             View after=backend.read();
-            if(!after.known()||after.associations().containsKey(e.getKey()))return Result.NOT_VERIFIED;
+            if(!after.known()||after.associations().containsKey(e.getKey())||!readerCleared(after,e.getKey()))return Result.NOT_VERIFIED;
             journal.remove(e.getKey());
             owned.remove(e.getKey());
             return Result.CHANGED;
@@ -140,6 +148,7 @@ public final class InputRouter {
             View v=backend.read();
             if(!v.known())return Result.UNKNOWN;
             String existing=v.associations().get(key);
+            if(existing==null&&!readerCleared(v,key))return Result.NOT_VERIFIED;
             if(existing==null||!target.equals(existing)) {
                 journal.remove(key);owned.remove(key);
                 return Result.CHANGED; // only forget the obsolete local intent
@@ -148,7 +157,7 @@ public final class InputRouter {
             if(!v.equals(check))return Result.UNKNOWN;
             backend.remove(key);
             View after=backend.read();
-            if(!after.known()||after.associations().containsKey(key))return Result.NOT_VERIFIED;
+            if(!after.known()||after.associations().containsKey(key)||!readerCleared(after,key))return Result.NOT_VERIFIED;
             journal.remove(key);owned.remove(key);
             return Result.CHANGED;
         }
