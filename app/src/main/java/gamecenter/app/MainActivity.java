@@ -149,13 +149,22 @@ public final class MainActivity extends Activity {
             RootService.bind(daemonIntent(), binding);
         } catch (RuntimeException e) {
             requested = false;
+            releaseBinding();
+            persist(new StartupPolicy(this).read().auto(),false);
             output.setText("连接失败：" + e.getClass().getSimpleName());
             renderButtons();
             return;
         }
         output.postDelayed(() -> {
             if (!destroyed && attempt == generation && remote == null) {
-                output.setText("连接尚未完成。检查 Magisk Root 授权；若仍失败，关闭并重新打开界面。");
+                // Retire this request and reject late callbacks; do not start an unattended core.
+                generation++;
+                requested=false;
+                remote=null;
+                releaseBinding();
+                persist(new StartupPolicy(this).read().auto(), false);
+                output.setText("Root 连接超时。请通过 scrcpy 查看内屏 Magisk 授权，再点击连接重试。");
+                renderButtons();
             }
         }, 15000);
     }
