@@ -19,4 +19,6 @@
 
 ## 当前状态
 
-设计基线已确认。此新仓库尚未实现或发布 APK、核心服务、Magisk 模块；旧设备方案继续保留，待新实现通过验收后迁移。
+设计基线已确认。`develop/core-foundation` 已实现 Java 核心策略及串行调度，GitHub Actions 的 19 项模拟平台回归测试通过。Android Root Host、实际 IPC、Magisk 启动入口及管理 APK 尚未实现或真机验证。旧设备方案继续保留，待新实现通过验收后迁移。
+
+- [核心实现及验证记录](docs/core-foundation.md)
