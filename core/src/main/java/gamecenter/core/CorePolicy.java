@@ -68,7 +68,9 @@ public final class CorePolicy {
             return new Decision(State.CONFIGURING, Action.RESTORE_FOCUS, "explicit focus repair");
         if (game) return waitAt(State.GAMING, "game session retained");
         if (s.frontend() == Frontend.DECK && s.hdmi().displayReady())
-            return waitAt(State.READY, s.externalFocus() ? "observed ready" : "focus not verified");
+            return s.focusKnown() && s.externalFocus()
+                ? waitAt(State.READY, "observed ready")
+                : waitAt(State.DEGRADED, "focus not verified; explicit repair available");
         return waitAt(State.DEGRADED, "frontend not ready; explicit repair available");
     }
     private static Decision waitAt(State state, String reason) {
