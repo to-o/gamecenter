@@ -41,9 +41,18 @@ final class ExternalDisplayActions {
             case RESTORE_FOCUS -> {
                 if(front!=CorePolicy.Frontend.DECK)
                     throw new IllegalStateException("focus repair limited to known Jarn foreground");
-                // No arbitrary touch, Home injection or global focus changes.
-                // Relaunching the public Stage entry may change Jarn UI and is not a verified focus fix.
-                throw new UnsupportedOperationException("focus repair requires verified platform API");
+                // Explicit repair of the existing Jarn task only. No simulated touch or
+                // arbitrary task IDs. The platform's permission checks remain in effect.
+                String dump=SystemProbe.read(SystemProbe.Query.ACTIVITY);
+                Integer task=SystemObservation.deckTask(dump,id);
+                if(task==null)throw new IllegalStateException("Jarn task not confirmed");
+                if(!before.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
+                    ||!task.equals(SystemObservation.deckTask(SystemProbe.read(SystemProbe.Query.ACTIVITY),id)))
+                    throw new IllegalStateException("focus target changed");
+                Class<?> manager=Class.forName("android.app.ActivityTaskManager");
+                Object service=manager.getMethod("getService").invoke(null);
+                Class.forName("android.app.IActivityTaskManager")
+                    .getMethod("setFocusedTask",int.class).invoke(service,task);
             }
             default -> throw new IllegalArgumentException("unsupported action");
         }
