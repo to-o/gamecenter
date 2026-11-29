@@ -12,11 +12,11 @@ import android.os.UserManager;
 import android.util.Log;
 import com.topjohnwu.superuser.ipc.RootService;
 
-/** Non-exported receiver, invoked by the root Magisk supervisor, not ordinary apps. */
+/** Non-exported receiver, invoked by the root Magisk boot entry, not ordinary apps. */
 public final class BootstrapReceiver extends BroadcastReceiver {
     private static boolean inFlight;
     @Override public void onReceive(Context context, Intent intent) {
-        if (! (context.getPackageName() + ".action.SUPERVISE").equals(intent.getAction())) return;
+        if (! (context.getPackageName() + ".action.BOOT_START").equals(intent.getAction())) return;
         UserManager user = context.getSystemService(UserManager.class);
         StartupPolicy.Value policy = new StartupPolicy(context).read();
         if (inFlight || user == null || !user.isUserUnlocked() || !policy.auto() || !policy.run()) return;
