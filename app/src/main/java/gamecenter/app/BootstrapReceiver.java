@@ -41,7 +41,8 @@ public final class BootstrapReceiver extends BroadcastReceiver {
                     return;
                 }
                 // The host also checks persisted intent before starting core. No UI is opened.
-                if (!new StartupPolicy(app).read().run()) { finish(); return; }
+                StartupPolicy.Value current = new StartupPolicy(app).read();
+                if (!current.auto() || !current.run()) { finish(); return; }
                 IRootControl remote = IRootControl.Stub.asInterface(binder);
                 new Thread(() -> {
                     try { remote.startDiagnostics(); }
