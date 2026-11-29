@@ -1,0 +1,151 @@
+package gamecenter.app;
+
+import android.app.Activity;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.os.Bundle;
+import android.os.IBinder;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import com.topjohnwu.superuser.ipc.RootService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity {
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private IRootControl remote;
+    private boolean requested, destroyed, busy;
+    private long generation;
+    private TextView output;
+    private Button connect, refresh, stop;
+    private Intent daemonIntent() {
+        return new Intent(this, GameCenterRootService.class)
+            .addCategory(RootService.CATEGORY_DAEMON_MODE);
+    }
+    private final ServiceConnection connection = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            if (destroyed || !requested) return;
+            remote = IRootControl.Stub.asInterface(binder);
+            generation++;
+            busy = false;
+            renderButtons();
+            query(true);
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {
+            remote = null;
+            busy = false;
+            generation++;
+            output.setText("Root 服务连接已断开；请重新打开管理界面后连接。");
+            renderButtons();
+        }
+    };
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(24 * getResources().getDisplayMetrics().density);
+        layout.setPadding(pad, pad, pad, pad);
+        TextView title = new TextView(this);
+        title.setText("GameCenter · Root 服务诊断");
+        title.setTextSize(24);
+        layout.addView(title);
+        connect = button(layout, "连接 / 启动 Root 服务", v -> connect());
+        refresh = button(layout, "刷新设备状态", v -> query(false));
+        stop = button(layout, "停止 Root 服务", v -> stop());
+        output = new TextView(this);
+        output.setTextSize(16);
+        output.setText("只读验证版。连接需用户授权 Root；不会修改 HDMI 或手柄绑定。");
+        layout.addView(output);
+        scroll.addView(layout);
+        setContentView(scroll);
+        renderButtons();
+    }
+    private Button button(LinearLayout layout, String label, View.OnClickListener listener) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setOnClickListener(listener);
+        layout.addView(b, new LinearLayout.LayoutParams(-1, -2));
+        return b;
+    }
+    private void renderButtons() {
+        connect.setEnabled(!requested && !busy);
+        refresh.setEnabled(remote != null && !busy);
+        stop.setEnabled(remote != null && !busy);
+    }
+    private void connect() {
+        if (requested) return;
+        requested = true;
+        generation++;
+        long attempt = generation;
+        output.setText("等待 Root 授权和 Binder 连接……");
+        renderButtons();
+        try {
+            RootService.bind(daemonIntent(), connection);
+        } catch (RuntimeException e) {
+            requested = false;
+            output.setText("连接失败：" + e.getClass().getSimpleName());
+            renderButtons();
+            return;
+        }
+        output.postDelayed(() -> {
+            if (!destroyed && attempt == generation && remote == null) {
+                output.setText("连接尚未完成。检查 Magisk Root 授权；若仍失败，关闭并重新打开界面。");
+            }
+        }, 15000);
+    }
+    private void query(boolean start) {
+        IRootControl service = remote;
+        if (service == null || busy) return;
+        busy = true;
+        long attempt = generation;
+        renderButtons();
+        worker.execute(() -> {
+            String result;
+            try {
+                Bundle b = start ? service.startDiagnostics() : service.getDiagnostics();
+                if (b.containsKey("error")) result = "调用失败：" + b.getString("error");
+                else result = "Root UID: " + b.getInt("rootUid", -1)
+                    + "\nPID: " + b.getInt("pid", -1)
+                    + "\n状态: " + b.getString("state")
+                    + "\n说明: " + b.getString("reason")
+                    + "\n用户解锁: " + b.getString("userUnlocked")
+                    + "\n\n显示器（枚举，不代表已绑定）\n" + b.getString("displays")
+                    + "\n手柄（枚举，不代表可操作）\n" + b.getString("gamepads");
+            } catch (Exception e) { result = "IPC 失败：" + e.getClass().getSimpleName(); }
+            String message = result;
+            runOnUiThread(() -> {
+                if (destroyed || attempt != generation) return;
+                busy = false;
+                output.setText(message);
+                renderButtons();
+            });
+        });
+    }
+    private void stop() {
+        if (remote == null || busy) return;
+        generation++;
+        remote = null;
+        busy = false;
+        try {
+            RootService.stop(daemonIntent());
+            if (requested) RootService.unbind(connection);
+            output.setText("已提交停止请求；进程退出需进一步验证。");
+        } catch (RuntimeException e) {
+            output.setText("停止请求异常：" + e.getClass().getSimpleName());
+        } finally { requested = false; renderButtons(); }
+    }
+    @Override public void onDestroy() {
+        destroyed = true;
+        generation++;
+        if (requested) {
+            try { RootService.unbind(connection); } catch (RuntimeException ignored) {}
+        }
+        worker.shutdownNow();
+        super.onDestroy();
+    }
+}
