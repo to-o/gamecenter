@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 public final class GameCenterRootService extends RootService {
     private CoreService core;
     private DiagnosticPlatform platform;
+    private HomeObserver home;
     private int allowedUid = -1;
 
     @Override public void onCreate() {
@@ -21,6 +22,7 @@ public final class GameCenterRootService extends RootService {
         if (allowedUid < 10000) throw new SecurityException("Invalid client application UID");
         platform = new DiagnosticPlatform(this);
         core = new CoreService(platform);
+        home = new HomeObserver(core::onExternalHome);
         platform.register(core::onObservationChanged);
     }
     private void authorize() {
@@ -33,9 +35,13 @@ public final class GameCenterRootService extends RootService {
             if ((command == CoreService.Command.START || command == CoreService.Command.RESTART) && !new StartupPolicy(this).read().run()) {
                 command = CoreService.Command.STOP;
             }
+            if (command == CoreService.Command.STOP) home.close();
             if (command == CoreService.Command.STATUS) core.onObservationChanged();
             CoreService.Status state = core.submit(command).get(16, TimeUnit.SECONDS);
+            if ((command == CoreService.Command.START || command == CoreService.Command.RESTART || command == CoreService.Command.REPAIR)
+                && platform.writesEnabled() && new StartupPolicy(this).read().run()) home.start();
             Bundle b = platform.diagnostics();
+            b.putBoolean("homeObserver",home.running());
             b.putString("state", state.state().name());
             b.putString("reason", state.reason());
             b.putBoolean("readOnly", !platform.writesEnabled());
@@ -56,6 +62,7 @@ public final class GameCenterRootService extends RootService {
     };
     @Override public IBinder onBind(Intent intent) { return api; }
     @Override public void onDestroy() {
+        if (home != null) home.close();
         if (platform != null) platform.close();
         if (core != null) core.close();
         super.onDestroy();
