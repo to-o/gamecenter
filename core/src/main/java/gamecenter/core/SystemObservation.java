@@ -94,6 +94,32 @@ public final class SystemObservation {
         if(b!=null && routes.put(id,b.build())!=null)duplicate=true;
         return new Inputs(seen && !duplicate,Map.copyOf(routes),duplicate?null:focus);
     }
+    public record Associations(boolean known, Map<String,String> entries) {}
+    /** Java service map includes disconnected devices; Reader alone cannot prove cleanup. */
+    public static Associations associations(String dump) {
+        boolean javaState=false, end=false, inUnique=false, invalid=false;
+        Map<String,String> entries=new HashMap<>();
+        for(String raw:dump.split("\\R")) {
+            String line=raw.trim();
+            if(line.equals("Input Manager Service (Java) State:")) {
+                if(javaState)invalid=true;
+                javaState=true; continue;
+            }
+            if(!javaState)continue;
+            if(line.equals("mAdditionalDisplayInputProperties:")) {end=true;break;}
+            if(line.equals("Unique Id Associations:")) {inUnique=true;continue;}
+            if(line.endsWith(":")) {inUnique=false;continue;}
+            if(line.startsWith("descriptor:")) {
+                int pos=line.indexOf(" uniqueId: ");
+                if(!inUnique || pos<12) {invalid=true;continue;}
+                String key=line.substring("descriptor:".length(),pos).trim();
+                String value=line.substring(pos+" uniqueId: ".length()).trim();
+                if(key.isBlank()||value.isBlank()||entries.put(key,value)!=null)invalid=true;
+            } else if(inUnique && !line.isBlank()
+                && !(line.startsWith("port: ")&&line.contains(" uniqueId: "))) invalid=true;
+        }
+        return new Associations(javaState&&end&&!invalid,Map.copyOf(entries));
+    }
     /** Only an explicit known Jarn component or a known empty task section is classified. */
     public static CorePolicy.Frontend frontend(String dump,int target) {
         boolean inside=false, seen=false, hasActivity=false;
