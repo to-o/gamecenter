@@ -139,6 +139,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         latest=b;
         return new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,route,focusKnown,focused);
     }
+    @Override public boolean writesEnabled() { return false; }
     @Override public void perform(CorePolicy.Action action, CorePolicy.Snapshot expected) {
         // A write-capable backend is not enabled before ownership/rollback verification.
         throw new UnsupportedOperationException("read-only diagnostic build");
