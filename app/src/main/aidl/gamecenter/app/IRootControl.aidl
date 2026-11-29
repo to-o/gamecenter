@@ -8,4 +8,5 @@ interface IRootControl {
     Bundle stopDiagnostics();
     Bundle restartDiagnostics();
     Bundle repairDiagnostics();
+    Bundle recoverInputIntent();
 }
