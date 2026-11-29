@@ -114,15 +114,23 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
                 b.putString("hdmi",d.getDisplayId()+" / "+size.x+"x"+size.y);
             }
             Map<Integer,Pad> before=pads();
-            SystemObservation.Inputs obs=SystemObservation.inputs(SystemProbe.read(SystemProbe.Query.INPUT));
+            String inputDump=SystemProbe.read(SystemProbe.Query.INPUT);
+            SystemObservation.Inputs obs=SystemObservation.inputs(inputDump);
+            var global=SystemObservation.associations(inputDump);
             Map<Integer,Pad> after=pads();
-            boolean stable=before.equals(after)&&obs.known();
+            boolean stable=before.equals(after)&&obs.known()&&global.known();
             route=stable?CorePolicy.Input.NONE:CorePolicy.Input.UNKNOWN;
             StringBuilder ps=new StringBuilder();
             for(var e:after.entrySet()) {
                 SystemObservation.Route row=obs.routes().get(e.getKey());
                 CorePolicy.Input v=stable&&hdmi!=null&&row!=null&&Objects.equals(row.name(),e.getValue().name())
                     ?row.classify(hdmi.uniqueId()):CorePolicy.Input.UNKNOWN;
+                String mapping=global.entries().get(e.getValue().descriptor());
+                if((v==CorePolicy.Input.VERIFIED&&!Objects.equals(mapping,hdmi.uniqueId()))
+                    ||(v==CorePolicy.Input.NEEDS_BIND&&mapping!=null)) {
+                    v=CorePolicy.Input.UNKNOWN;
+                    b.putString("observationError","Input Reader and Java association map disagree");
+                }
                 ps.append(e.getValue().name()).append(" / ").append(v).append("\n");
                 if(v==CorePolicy.Input.UNKNOWN||route==CorePolicy.Input.UNKNOWN)route=CorePolicy.Input.UNKNOWN;
                 else if(v==CorePolicy.Input.CONFLICT||route==CorePolicy.Input.CONFLICT)route=CorePolicy.Input.CONFLICT;
