@@ -34,7 +34,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         this.context = context;
         displays = context.getSystemService(DisplayManager.class);
         inputs = context.getSystemService(InputManager.class);
-        router = inputs == null ? null : new InputRouter(new AndroidInputBackend(inputs));
+        router = inputs == null ? null : new InputRouter(new AndroidInputBackend(inputs),new AndroidRouteJournal(context));
     }
     void register(Runnable callback) {
         changed = callback;
@@ -138,13 +138,27 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
             b.putString("observationError",e.getClass().getSimpleName());
             b.putString("gamepads","unknown");
         }
+        if(router!=null) {
+            b.putInt("ownedRoutes",router.ownedCount());
+            try {b.putInt("unresolvedRoutes",router.unresolvedCount());}
+            catch(Exception e){b.putInt("unresolvedRoutes",-1);}
+        }
         b.putString("route",route.name());
         b.putString("frontend",front.name());
         b.putString("focus",focusKnown?(focused?"HDMI":"other display"):"unknown");
         latest=b;
         return new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,route,focusKnown,focused);
     }
-    @Override public boolean writesEnabled() { return false; }
+    @Override public boolean writesEnabled() { return INPUT_WRITE_ENABLED; }
+    @Override public CoreService.Cleanup cleanupInput(boolean staleOnly) throws Exception {
+        if(!INPUT_WRITE_ENABLED||router==null)return CoreService.Cleanup.NONE;
+        if(router.unresolvedCount()!=0)return CoreService.Cleanup.BLOCKED;
+        var r=staleOnly?router.releaseStaleOne():router.releaseOne();
+        if(r==InputRouter.Result.NO_CHANGE)return CoreService.Cleanup.NONE;
+        if(r!=InputRouter.Result.CHANGED)return CoreService.Cleanup.BLOCKED;
+        if(staleOnly)return CoreService.Cleanup.CHANGED;
+        return router.ownedCount()==0?CoreService.Cleanup.NONE:CoreService.Cleanup.BLOCKED;
+    }
     @Override public void perform(CorePolicy.Action action, CorePolicy.Snapshot expected) {
         if (!INPUT_WRITE_ENABLED || router == null || action != CorePolicy.Action.BIND_INPUT
             || expected.hdmi() == null) throw new UnsupportedOperationException("read-only diagnostic build");
