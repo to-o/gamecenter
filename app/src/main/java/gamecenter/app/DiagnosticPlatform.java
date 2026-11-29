@@ -14,6 +14,7 @@ import android.view.InputDevice;
 import gamecenter.core.CorePolicy;
 import gamecenter.core.CoreService;
 import gamecenter.core.SystemObservation;
+import gamecenter.core.InputRouter;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -23,6 +24,9 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     private final Context context;
     private final DisplayManager displays;
     private final InputManager inputs;
+    // Enable only after signed on-device authorization and independent recovery checks.
+    private static final boolean INPUT_WRITE_ENABLED = false;
+    private final InputRouter router;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile Runnable changed;
     private volatile Bundle latest = new Bundle();
@@ -30,6 +34,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         this.context = context;
         displays = context.getSystemService(DisplayManager.class);
         inputs = context.getSystemService(InputManager.class);
+        router = inputs == null ? null : new InputRouter(new AndroidInputBackend(inputs));
     }
     void register(Runnable callback) {
         changed = callback;
@@ -141,7 +146,12 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     }
     @Override public boolean writesEnabled() { return false; }
     @Override public void perform(CorePolicy.Action action, CorePolicy.Snapshot expected) {
-        // A write-capable backend is not enabled before ownership/rollback verification.
-        throw new UnsupportedOperationException("read-only diagnostic build");
+        if (!INPUT_WRITE_ENABLED || router == null || action != CorePolicy.Action.BIND_INPUT
+            || expected.hdmi() == null) throw new UnsupportedOperationException("read-only diagnostic build");
+        try {
+            var result = router.bindOne(new SystemObservation.Hdmi(expected.hdmi().id(), expected.hdmi().uniqueId()));
+            if (result != InputRouter.Result.CHANGED && result != InputRouter.Result.NO_CHANGE)
+                throw new IllegalStateException("binding not verified: " + result);
+        } catch (Exception e) { throw new IllegalStateException("binding failed", e); }
     }
 }
