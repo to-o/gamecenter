@@ -10,19 +10,21 @@ final class InputRouterTests {
     private static final SystemObservation.Hdmi HDMI=new SystemObservation.Hdmi(11,"physical:test");
     private static final class Fake implements InputRouter.Backend {
         SystemObservation.Hdmi target=HDMI;
-        boolean known=true, attached=true, verify=true, changeOnSecondRead;
+        boolean known=true, attached=true, verify=true, changeOnSecondRead, staleReader;
+        String lastRemoved;
         int adds,removes,reads;
         final Map<String,String> associations=new HashMap<>();
         @Override public InputRouter.View read() {
             reads++;
             if(changeOnSecondRead&&reads==2)target=new SystemObservation.Hdmi(12,"physical:other");
             var existing=associations.get("pad");
-            var route=existing==null?NEEDS_BIND:
-                target!=null&&target.uniqueId().equals(existing)&&verify?VERIFIED:CorePolicy.Input.CONFLICT;
-            return new InputRouter.View(known,target,attached?List.of(new InputRouter.Device("pad",route)):List.of(),associations);
+            String reader=existing==null && staleReader ? lastRemoved : existing;
+            var route=reader==null?NEEDS_BIND:
+                target!=null&&target.uniqueId().equals(reader)&&verify?VERIFIED:CorePolicy.Input.CONFLICT;
+            return new InputRouter.View(known,target,attached?List.of(new InputRouter.Device("pad",route,reader==null?"<none>":reader)):List.of(),associations);
         }
         @Override public void add(String descriptor,String target) {adds++;associations.put(descriptor,target);}
-        @Override public void remove(String descriptor) {removes++;associations.remove(descriptor);}
+        @Override public void remove(String descriptor) {removes++;lastRemoved=associations.remove(descriptor);}
     }
     private static void check(boolean ok,String msg) {
         if(!ok)throw new AssertionError(msg);
@@ -80,6 +82,13 @@ final class InputRouterTests {
         Fake uncertain=new Fake();Journal uncertainJournal=new Journal();
         new InputRouter(uncertain,uncertainJournal).bindOne(HDMI);uncertain.known=false;
         check(new InputRouter(uncertain,uncertainJournal).recoverUnresolvedOne()==UNKNOWN&&uncertain.removes==0&&!uncertainJournal.entries.isEmpty(),"uncertain recovery preserves intent");
+        Fake stale=new Fake();Journal staleJournal=new Journal();InputRouter staleRouter=new InputRouter(stale,staleJournal);
+        staleRouter.bindOne(HDMI);stale.staleReader=true;
+        check(staleRouter.releaseOne()==NOT_VERIFIED&&stale.associations.isEmpty()&&staleRouter.ownedCount()==1&&!staleJournal.entries.isEmpty(),"Java removal with stale Input Reader retains ownership");
+        check(staleRouter.releaseOne()==NOT_VERIFIED&&stale.removes==1,"no repeated removal when Java map absent");
+        check(new InputRouter(stale,staleJournal).recoverUnresolvedOne()==NOT_VERIFIED&&!staleJournal.entries.isEmpty(),"prior-process stale reader keeps recovery intent");
+        stale.attached=false;
+        check(staleRouter.releaseOne()==NO_CHANGE&&staleRouter.ownedCount()==0&&staleJournal.entries.isEmpty(),"disconnected controller confirms pending cleanup");
         Fake disk=new Fake();Journal broken=new Journal();broken.fail=true;
         try {new InputRouter(disk,broken).bindOne(HDMI);throw new AssertionError("journal write should fail");}
         catch(java.io.IOException expected){check(disk.adds==0,"journal failure blocks system write");}
