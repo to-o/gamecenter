@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 public final class GameCenterRootService extends RootService {
     private CoreService core;
     private DiagnosticPlatform platform;
+    private RootHealth health;
     private int allowedUid = -1;
 
     @Override public void onCreate() {
@@ -21,6 +22,7 @@ public final class GameCenterRootService extends RootService {
         if (allowedUid < 10000) throw new SecurityException("Invalid client application UID");
         platform = new DiagnosticPlatform(this);
         core = new CoreService(platform);
+        health = new RootHealth(core, getPackageName());
     }
     private void authorize() {
         if (Binder.getCallingUid() != allowedUid) throw new SecurityException("Unauthorized caller");
@@ -29,6 +31,9 @@ public final class GameCenterRootService extends RootService {
         authorize();
         long token = Binder.clearCallingIdentity();
         try {
+            if (command == CoreService.Command.START && !new StartupPolicy(this).read().run()) {
+                command = CoreService.Command.STOP;
+            }
             CoreService.Status state = core.submit(command).get(5, TimeUnit.SECONDS);
             Bundle b = platform.diagnostics();
             b.putString("state", state.state().name());
@@ -48,6 +53,7 @@ public final class GameCenterRootService extends RootService {
     };
     @Override public IBinder onBind(Intent intent) { return api; }
     @Override public void onDestroy() {
+        if (health != null) health.close();
         if (core != null) core.close();
         super.onDestroy();
     }
