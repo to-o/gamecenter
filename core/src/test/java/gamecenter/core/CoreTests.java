@@ -111,6 +111,11 @@ public final class CoreTests {
         String internal="    mBaseDisplayInfo=DisplayInfo{\"Built-in\", displayId 0, type INTERNAL}";
         var displays=SystemObservation.displays(internal+"\n"+hdmiLine);
         check(displays.known()&&displays.target().id()==11,"physical HDMI detection");
+        var oneUiHdmi=SystemObservation.displays(hdmiLine.replace("physical:test","local:123456"));
+        check(oneUiHdmi.known()&&oneUiHdmi.target().uniqueId().equals("local:123456"),"One UI local physical display ID");
+        check(!SystemObservation.displays(hdmiLine.replace("physical:test","virtual:123456")).known(),"virtual unique ID rejected");
+        check(!SystemObservation.displays(hdmiLine.replace("address {port=1}","address null")).known(),"missing physical port rejected");
+        check(!SystemObservation.isPhysicalUniqueId("local:")&&!SystemObservation.isPhysicalUniqueId("local:a b"),"malformed local ID rejected");
         check(!SystemObservation.displays(hdmiLine+"\n"+hdmiLine.replace("displayId 11","displayId 12")).known(),"ambiguous HDMI rejected");
         check(!SystemObservation.displays(hdmiLine.replace("FLAG_TRUSTED","FLAG_PRIVATE")).known(),"untrusted HDMI rejected");
         check(SystemObservation.displays(internal).known()&&SystemObservation.displays(internal).target()==null,"known absent HDMI");
