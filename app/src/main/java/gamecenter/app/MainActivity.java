@@ -18,6 +18,12 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private IRootControl remote;
+    private ServiceConnection binding;
+    private int lastPid=-1;
+    private int restartingPid=-1;
+    private boolean restartPending;
+    private IBinder restartBinder;
+    private IBinder.DeathRecipient restartDeath;
     private boolean requested, destroyed, busy;
     private long generation;
     private TextView output;
@@ -27,9 +33,9 @@ public final class MainActivity extends Activity {
         return new Intent(this, GameCenterRootService.class)
             .addCategory(RootService.CATEGORY_DAEMON_MODE);
     }
-    private final ServiceConnection connection = new ServiceConnection() {
+    private ServiceConnection newConnection() { return new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-            if (destroyed || !requested) return;
+            if (destroyed || !requested || binding!=this) return;
             remote = IRootControl.Stub.asInterface(binder);
             generation++;
             busy = false;
@@ -37,15 +43,15 @@ public final class MainActivity extends Activity {
             query(Request.START);
         }
         @Override public void onServiceDisconnected(ComponentName name) {
-            if(destroyed)return;
+            if(destroyed||binding!=this)return;
             remote = null;
             busy = false;
             requested = false;
             generation++;
-            output.setText("Root 服务连接已断开；可手动重新连接。");
+            if(!restartPending) output.setText("Root 服务连接已断开；可手动重新连接。");
             renderButtons();
         }
-    };
+    }; }
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         ScrollView scroll = new ScrollView(this);
@@ -60,7 +66,7 @@ public final class MainActivity extends Activity {
         connect = button(layout, "连接 / 启动 Root 服务", v -> connect());
         refresh = button(layout, "刷新设备状态", v -> query(Request.STATUS));
         repair = button(layout, "重新检查外屏与手柄", v -> query(Request.REPAIR));
-        restart = button(layout, "重启核心调度（不重启进程）", v -> query(Request.RESTART));
+        restart = button(layout, "重启 Root 服务进程", v -> stopForRestart(true));
         stop = button(layout, "停止 Root 服务", v -> stop());
         autostart = button(layout, "开机自启", v -> toggleAuto());
         output = new TextView(this);
@@ -79,14 +85,14 @@ public final class MainActivity extends Activity {
         return b;
     }
     private void renderButtons() {
-        connect.setEnabled(!requested && !busy);
-        refresh.setEnabled(remote != null && !busy);
-        repair.setEnabled(remote != null && !busy);
-        restart.setEnabled(remote != null && !busy);
+        connect.setEnabled(!requested && !busy && !restartPending);
+        refresh.setEnabled(remote != null && !busy && !restartPending);
+        repair.setEnabled(remote != null && !busy && !restartPending);
+        restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0);
         StartupPolicy.Value policy = new StartupPolicy(this).read();
-        stop.setEnabled(!busy && (remote != null || requested || policy.run()));
+        stop.setEnabled(!busy && !restartPending && (remote != null || requested || policy.run()));
         autostart.setText(policy.auto() ? "关闭开机自启" : "启用开机自启");
-        autostart.setEnabled(!busy && (policy.auto() || remote != null));
+        autostart.setEnabled(!busy && !restartPending && (policy.auto() || remote != null));
     }
     private boolean persist(boolean auto, boolean run) {
         try { new StartupPolicy(this).write(new StartupPolicy.Value(auto, run)); return true; }
@@ -100,7 +106,7 @@ public final class MainActivity extends Activity {
         }
     }
     private void connect() {
-        if (requested) return;
+        if (requested || restartPending) return;
         if (!persist(new StartupPolicy(this).read().auto(), true)) return;
         requested = true;
         generation++;
@@ -108,7 +114,9 @@ public final class MainActivity extends Activity {
         output.setText("等待 Root 授权和 Binder 连接……");
         renderButtons();
         try {
-            RootService.bind(daemonIntent(), connection);
+            releaseBinding();
+            binding=newConnection();
+            RootService.bind(daemonIntent(), binding);
         } catch (RuntimeException e) {
             requested = false;
             output.setText("连接失败：" + e.getClass().getSimpleName());
@@ -129,6 +137,7 @@ public final class MainActivity extends Activity {
         renderButtons();
         worker.execute(() -> {
             String result;
+            int observedPid=-1;
             try {
                 Bundle b = switch(request) {
                     case START -> service.startDiagnostics();
@@ -136,6 +145,7 @@ public final class MainActivity extends Activity {
                     case REPAIR -> service.repairDiagnostics();
                     case RESTART -> service.restartDiagnostics();
                 };
+                observedPid=b.getInt("pid",-1);
                 if (b.containsKey("error")) result = "调用失败：" + b.getString("error");
                 else result = "Root UID: " + b.getInt("rootUid", -1)
                     + "\nPID: " + b.getInt("pid", -1)
@@ -153,16 +163,22 @@ public final class MainActivity extends Activity {
                     + "\n手柄（枚举，不代表可操作）\n" + b.getString("gamepads");
             } catch (Exception e) { result = "IPC 失败：" + e.getClass().getSimpleName(); }
             String message = result;
+            int pid=observedPid;
             runOnUiThread(() -> {
                 if (destroyed || attempt != generation) return;
                 busy = false;
-                output.setText(message);
+                lastPid=pid;
+                if(restartingPid>0 && pid>0) {
+                    output.setText((pid!=restartingPid?"进程 PID 已变化，需实机验收完整重启":"进程 PID 未变化，重启未确认")+"\n"+message);
+                    restartingPid=-1;
+                } else output.setText(message);
                 renderButtons();
             });
         });
     }
-    private void stop() {
-        if (busy) return;
+    private void stop() { stopForRestart(false); }
+    private void stopForRestart(boolean restartAfter) {
+        if (busy || restartPending || (restartAfter && (remote==null||lastPid<=0))) return;
         if (!persist(new StartupPolicy(this).read().auto(), false)) return;
         IRootControl service = remote;
         if (service != null) {
@@ -176,7 +192,10 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if(destroyed || attempt != generation)return;
                     busy = false;
-                    if(confirmed) finishStop();
+                    if(confirmed) {
+                        if(restartAfter) requestRestart(service.asBinder());
+                        else finishStop();
+                    }
                     else {output.setText("停止调度或清理未确认，保留服务连接以便恢复。");renderButtons();}
                 });
             });
@@ -186,13 +205,54 @@ public final class MainActivity extends Activity {
         output.setText("已保存停止意图；服务未连接，无法确认进程状态。");
         renderButtons();
     }
+    private void requestRestart(IBinder binder) {
+        int oldPid=lastPid;
+        restartPending=true;
+        restartBinder=binder;
+        restartDeath=()->runOnUiThread(()->{
+            if(destroyed||!restartPending||restartBinder!=binder)return;
+            clearRestartWait();
+            releaseBinding();
+            requested=false;remote=null;busy=false;
+            restartingPid=oldPid;
+            connect();
+        });
+        try {
+            binder.linkToDeath(restartDeath,0);
+            RootService.stop(daemonIntent());
+            output.setText("等待旧 Root 服务进程退出；退出后才重新启动。");
+            renderButtons();
+            output.postDelayed(()->{
+                if(!destroyed&&restartPending&&restartBinder==binder){
+                    clearRestartWait();
+                    output.setText("旧进程退出未确认，未重新启动。请检查连接后手动恢复。");
+                    renderButtons();
+                }
+            },15000);
+        } catch(Exception e) {
+            clearRestartWait();
+            output.setText("重启请求失败："+e.getClass().getSimpleName());
+            renderButtons();
+        }
+    }
+    private void clearRestartWait() {
+        if(restartBinder!=null&&restartDeath!=null) {
+            try {restartBinder.unlinkToDeath(restartDeath,0);}catch(RuntimeException ignored){}
+        }
+        restartBinder=null;restartDeath=null;restartPending=false;
+    }
+    private void releaseBinding() {
+        ServiceConnection old=binding;
+        binding=null;
+        if(old!=null)try{RootService.unbind(old);}catch(RuntimeException ignored){}
+    }
     private void finishStop() {
         generation++;
         remote = null;
         busy = false;
         try {
             RootService.stop(daemonIntent());
-            if (requested) RootService.unbind(connection);
+            releaseBinding();
             output.setText("已提交停止请求；进程退出需进一步验证。");
         } catch (RuntimeException e) {
             output.setText("停止请求异常：" + e.getClass().getSimpleName());
@@ -201,9 +261,8 @@ public final class MainActivity extends Activity {
     @Override public void onDestroy() {
         destroyed = true;
         generation++;
-        if (requested) {
-            try { RootService.unbind(connection); } catch (RuntimeException ignored) {}
-        }
+        clearRestartWait();
+        releaseBinding();
         worker.shutdownNow();
         super.onDestroy();
     }
