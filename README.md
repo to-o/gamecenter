@@ -4,13 +4,13 @@
 
 ## 第一阶段目标
 
-- 开机自动启动与单一核心服务保活。
+- 开机自动启动与单一核心服务；异常退出后手动恢复。
 - 自动识别并绑定外接游戏手柄，恢复 HDMI 输入焦点。
 - 提供可独立使用的管理界面，支持服务状态、启停、重启、一键修复及日志。
 
 ## 架构
 
-采用原生 Android APK + 单一 Root 核心服务 + 轻量 Magisk 启动/恢复入口。复用 Extend 的特权显示及输入路由接口；Jarn 作为外屏游戏前端。正式运行不依赖 ADB、Python 或 Termux。
+采用原生 Android APK + 单一 Root 核心服务 + 一次性 Magisk 开机启动入口（无独立监督进程）。复用 Extend 的特权显示及输入路由接口；Jarn 作为外屏游戏前端。正式运行不依赖 ADB、Python 或 Termux。
 
 - [正式架构设计 v1.0](docs/architecture.md)
 - [开发及验收约定](AGENTS.md)
@@ -19,9 +19,9 @@
 
 ## 当前状态
 
-设计基线已确认。`develop/core-foundation` 已实现 Java 核心策略及串行调度，GitHub Actions 的 19 项模拟平台回归测试通过。Android Root Host、AIDL 和只读诊断 APK 原型已编译通过；Magisk 生命周期监督原型已通过 14 项策略测试。固定签名、实际 Root IPC、开机自启、系统写操作及实体手柄仍待真机验收。旧设备方案继续保留，待新实现通过验收后迁移。
+设计基线已确认。`develop/core-foundation` 已实现 Java 核心策略及串行调度，GitHub Actions 的 19 项模拟平台回归测试通过。Android Root Host、AIDL 和只读诊断 APK 原型已编译通过；按用户要求已移除常驻监督和心跳机制，改为一次性开机启动入口；新版本测试待确认。固定签名、实际 Root IPC、开机自启、系统写操作及实体手柄仍待真机验收。旧设备方案继续保留，待新实现通过验收后迁移。
 
 - [核心实现及验证记录](docs/core-foundation.md)
 
 - [Root Host](docs/root-host.md)
-- [生命周期监督机制](docs/lifecycle-supervisor.md)
+- [开机启动与手动恢复](docs/boot-start.md)
