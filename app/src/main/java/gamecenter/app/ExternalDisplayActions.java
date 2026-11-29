@@ -63,10 +63,11 @@ final class ExternalDisplayActions {
             throw new SecurityException("known game HDMI required");
         var target=new SystemObservation.Hdmi(displayId,expected.hdmi().uniqueId());
         var d=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
-        if(!d.known()||!target.equals(d.target())
-            ||SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),displayId)!=CorePolicy.Frontend.GAME)
+        String game=SystemObservation.gameTask(SystemProbe.read(SystemProbe.Query.ACTIVITY),displayId);
+        if(!d.known()||!target.equals(d.target())||game==null)
             throw new IllegalStateException("game session changed");
-        if(!d.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY))))
+        if(!d.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
+            ||!game.equals(SystemObservation.gameTask(SystemProbe.read(SystemProbe.Query.ACTIVITY),displayId)))
             throw new IllegalStateException("HDMI changed");
         run("/system/bin/am","start","-W","--display",Integer.toString(displayId),"--windowingMode","1","-n",STAGE);
     }
