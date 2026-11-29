@@ -8,9 +8,11 @@ import static gamecenter.core.CorePolicy.*;
 
 /** One serialized coordinator. A privileged host must enforce process-level uniqueness and caller authorization. */
 public final class CoreService implements AutoCloseable {
+    public enum Cleanup { NONE, CHANGED, BLOCKED }
     public interface Platform {
         Snapshot observe() throws Exception;
         default boolean writesEnabled() { return true; }
+        default Cleanup cleanupInput(boolean staleOnly) throws Exception { return Cleanup.NONE; }
         /**
          * Re-read and validate physical display/session and action preconditions immediately
          * before changing the system. Return only after submission; observe() verifies results.
@@ -52,7 +54,9 @@ public final class CoreService implements AutoCloseable {
                         }
                         case STOP -> {
                             active = false; reset();
-                            set(State.STOPPED, "user stopped", null, Action.NONE, 0);
+                            Cleanup cleanup = cleanup(false);
+                            if (cleanup == Cleanup.NONE) set(State.STOPPED, "user stopped", null, Action.NONE, 0);
+                            else set(State.DEGRADED, "stopped dispatch; input cleanup incomplete", null, Action.NONE, 0);
                         }
                         case RESTART -> {
                             // Logical restart only. Process restart is a separate manual control operation.
@@ -106,6 +110,16 @@ public final class CoreService implements AutoCloseable {
             set(State.DEGRADED, "observation failed", null, Action.NONE, 0);
             return;
         }
+        if (s.displayKnown() && s.systemReady() && s.unlocked() && s.dependencyReady()) {
+            Cleanup cleanup = cleanup(true);
+            if (cleanup == Cleanup.BLOCKED) {
+                cancelRetry(); set(State.DEGRADED, "input cleanup uncertain; manual recovery required", s, Action.NONE, 0); return;
+            }
+            if (cleanup == Cleanup.CHANGED) {
+                set(State.CONFIGURING, "released stale input; awaiting readback", s, Action.NONE, 0);
+                scheduleRetry(); return;
+            }
+        }
         if (s.displayKnown()) {
             String current = s.hdmi() == null ? null : s.hdmi().sessionKey();
             if (!Objects.equals(session, current)) {
@@ -146,6 +160,11 @@ public final class CoreService implements AutoCloseable {
         }
         // A successful call is not proof of success. Always re-observe on the next cycle.
         scheduleRetry();
+    }
+    private Cleanup cleanup(boolean staleOnly) {
+        if (!platform.writesEnabled()) return Cleanup.NONE;
+        try { return platform.cleanupInput(staleOnly); }
+        catch (Exception e) { return Cleanup.BLOCKED; }
     }
     private void set(State state, String reason, Snapshot s, Action action, int count) {
         status = new Status(state, reason, s, action, count, generation);
