@@ -194,6 +194,7 @@ public final class MainActivity extends Activity {
                     + "\n说明: " + b.getString("reason")
                     + "\n用户解锁: " + b.getString("userUnlocked")
                     + "\nHDMI: " + b.getString("hdmi", "unknown")
+                    + "\n检测异常: " + b.getString("observationError", "无")
                     + "\n路由: " + b.getString("route", "unknown")
                     + "\n前台: " + b.getString("frontend", "unknown")
                     + "\n焦点: " + b.getString("focus", "unknown")
