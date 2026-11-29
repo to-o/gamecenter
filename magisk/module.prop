@@ -1,6 +1,6 @@
 id=gamecenter
-name=GameCenter Lifecycle Supervisor
-version=0.1.0-prototype
-versionCode=1
+name=GameCenter Boot Starter
+version=0.1.1-prototype
+versionCode=2
 author=GameCenter
-description=Experimental opt-in lifecycle supervisor; not for installation yet.
+description=One-shot opt-in boot launcher, no supervision. Not yet device verified.
