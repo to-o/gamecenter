@@ -55,7 +55,7 @@ command -v flock >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 || exit 1
 exec 9>"$STATE/supervisor.lock"
 flock -n 9 || exit 0
 
-log() { log -t GameCenterSupervisor "$*" 2>/dev/null || :; }
+log() { /system/bin/log -t GameCenterSupervisor "$*" 2>/dev/null || :; }
 healthy() {
     [ -r "$STATE/health" ] || return 1
     IFS=' ' read -r hb_boot hb_time hb_pid hb_start extra < "$STATE/health" || return 1
@@ -76,7 +76,10 @@ while :; do
     # Disable/removal markers stop supervision without touching games or unrelated processes.
     MODDIR="${0%/*}"
     [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] || exit 0
-    policy=$(cat "$POLICY" 2>/dev/null) || policy=
+    policy=
+    if [ -f "$POLICY" ] && [ ! -L "$POLICY" ]; then
+        policy=$(timeout 2 head -c 32 "$POLICY" 2>/dev/null) || policy=
+    fi
     if [ "$policy" != "$last_policy" ]; then
         attempts=0
         last_policy="$policy"
