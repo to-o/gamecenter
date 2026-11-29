@@ -21,7 +21,7 @@ public final class MainActivity extends Activity {
     private boolean requested, destroyed, busy;
     private long generation;
     private TextView output;
-    private Button connect, refresh, stop;
+    private Button connect, refresh, stop, autostart;
     private Intent daemonIntent() {
         return new Intent(this, GameCenterRootService.class)
             .addCategory(RootService.CATEGORY_DAEMON_MODE);
@@ -57,6 +57,7 @@ public final class MainActivity extends Activity {
         connect = button(layout, "连接 / 启动 Root 服务", v -> connect());
         refresh = button(layout, "刷新设备状态", v -> query(false));
         stop = button(layout, "停止 Root 服务", v -> stop());
+        autostart = button(layout, "开机自启", v -> toggleAuto());
         output = new TextView(this);
         output.setTextSize(16);
         output.setText("只读验证版。连接需用户授权 Root；不会修改 HDMI 或手柄绑定。");
@@ -75,10 +76,25 @@ public final class MainActivity extends Activity {
     private void renderButtons() {
         connect.setEnabled(!requested && !busy);
         refresh.setEnabled(remote != null && !busy);
-        stop.setEnabled(remote != null && !busy);
+        StartupPolicy.Value policy = new StartupPolicy(this).read();
+        stop.setEnabled(!busy && (remote != null || requested || policy.run()));
+        autostart.setText(policy.auto() ? "关闭开机自启及监督" : "启用开机自启及监督");
+        autostart.setEnabled(!busy && (policy.auto() || remote != null));
+    }
+    private boolean persist(boolean auto, boolean run) {
+        try { new StartupPolicy(this).write(new StartupPolicy.Value(auto, run)); return true; }
+        catch (Exception e) { output.setText("启动策略保存失败，未执行操作。"); return false; }
+    }
+    private void toggleAuto() {
+        StartupPolicy.Value policy = new StartupPolicy(this).read();
+        if (persist(!policy.auto(), policy.run())) {
+            output.setText(policy.auto() ? "已关闭自动监督。" : "已保存自启意图；需安装并验证 Magisk 启动模块。");
+            renderButtons();
+        }
     }
     private void connect() {
         if (requested) return;
+        if (!persist(new StartupPolicy(this).read().auto(), true)) return;
         requested = true;
         generation++;
         long attempt = generation;
@@ -127,7 +143,8 @@ public final class MainActivity extends Activity {
         });
     }
     private void stop() {
-        if (remote == null || busy) return;
+        if (busy) return;
+        if (!persist(new StartupPolicy(this).read().auto(), false)) return;
         generation++;
         remote = null;
         busy = false;
