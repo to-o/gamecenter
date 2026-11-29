@@ -28,8 +28,8 @@ public final class MainActivity extends Activity {
     private boolean requested, destroyed, busy;
     private long generation;
     private TextView output;
-    private Button connect, refresh, stop, autostart, repair, restart, trial;
-    private enum Request { START, STATUS, REPAIR, RESTART }
+    private Button connect, refresh, stop, autostart, repair, restart, trial, recover;
+    private enum Request { START, STATUS, REPAIR, RESTART, RECOVER_INPUT }
     private Intent daemonIntent() {
         return new Intent(this, GameCenterRootService.class)
             .addCategory(RootService.CATEGORY_DAEMON_MODE);
@@ -70,6 +70,8 @@ public final class MainActivity extends Activity {
         restart = button(layout, "重启 Root 服务进程", v -> stopForRestart(true));
         stop = button(layout, "停止 Root 服务", v -> stop());
         autostart = button(layout, "开机自启", v -> toggleAuto());
+        recover = button(layout, "人工恢复遗留手柄绑定", v -> recoverInput());
+        recover.setVisibility(BuildConfig.TRIAL_WRITES ? View.VISIBLE : View.GONE);
         trial = button(layout, "系统操作试验模式", v -> toggleTrial());
         trial.setVisibility(BuildConfig.TRIAL_WRITES ? View.VISIBLE : View.GONE);
         output = new TextView(this);
@@ -95,11 +97,20 @@ public final class MainActivity extends Activity {
         trial.setEnabled(!requested && !busy && !restartPending && !new StartupPolicy(this).read().run());
         refresh.setEnabled(remote != null && !busy && !restartPending);
         repair.setEnabled(remote != null && !busy && !restartPending);
+        recover.setEnabled(remote != null && !busy && !restartPending && enabled);
         restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0);
         StartupPolicy.Value policy = new StartupPolicy(this).read();
         stop.setEnabled(!busy && !restartPending && (remote != null || requested || policy.run()));
         autostart.setText(policy.auto() ? "关闭开机自启" : "启用开机自启");
         autostart.setEnabled(!busy && !restartPending && (policy.auto() || remote != null));
+    }
+    private void recoverInput() {
+        if(remote==null||busy||restartPending||!new WritePolicy(this).enabled())return;
+        new AlertDialog.Builder(this).setTitle("人工恢复遗留绑定")
+            .setMessage("先停止其他自动绑定组件并确认独立恢复通道可用。本操作停止核心调度，逐次处理一条遗留记录；若系统关联与历史意图完全一致，可能移除该关联。Android 无法证明归属。其他不同关联不会被删除。")
+            .setNegativeButton("取消",null).setPositiveButton("确认恢复",(d,w)->{
+                if(persist(new StartupPolicy(this).read().auto(),false))query(Request.RECOVER_INPUT);
+            }).show();
     }
     private void toggleTrial() {
         if(requested||busy||restartPending||new StartupPolicy(this).read().run())return;
@@ -163,6 +174,7 @@ public final class MainActivity extends Activity {
                     case STATUS -> service.getDiagnostics();
                     case REPAIR -> service.repairDiagnostics();
                     case RESTART -> service.restartDiagnostics();
+                    case RECOVER_INPUT -> service.recoverInputIntent();
                 };
                 observedPid=b.getInt("pid",-1);
                 if (b.containsKey("error")) result = "调用失败：" + b.getString("error");
