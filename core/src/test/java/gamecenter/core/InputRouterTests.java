@@ -69,6 +69,17 @@ final class InputRouterTests {
         check(first.releaseOne()==CHANGED&&journal.entries.isEmpty(),"confirmed cleanup clears journal");
         Fake pending=new Fake();pending.verify=false;Journal pendingJournal=new Journal();InputRouter pendingRouter=new InputRouter(pending,pendingJournal);
         check(pendingRouter.bindOne(HDMI)==NOT_VERIFIED&&!pendingJournal.entries.get("pad").verified()&&pendingRouter.unresolvedCount()==1,"unverified write leaves durable intent");
+        Fake recovery=new Fake();Journal recoveredJournal=new Journal();
+        InputRouter original=new InputRouter(recovery,recoveredJournal);original.bindOne(HDMI);
+        InputRouter recovered=new InputRouter(recovery,recoveredJournal);
+        check(recovered.recoverUnresolvedOne()==CHANGED&&recovery.removes==1&&recovered.unresolvedCount()==0,"explicit previous-process recovery");
+        Fake other=new Fake();Journal otherJournal=new Journal();
+        new InputRouter(other,otherJournal).bindOne(HDMI);
+        other.associations.put("pad","physical:other");
+        check(new InputRouter(other,otherJournal).recoverUnresolvedOne()==CHANGED&&other.removes==0&&otherJournal.entries.isEmpty(),"recovery preserves changed system mapping");
+        Fake uncertain=new Fake();Journal uncertainJournal=new Journal();
+        new InputRouter(uncertain,uncertainJournal).bindOne(HDMI);uncertain.known=false;
+        check(new InputRouter(uncertain,uncertainJournal).recoverUnresolvedOne()==UNKNOWN&&uncertain.removes==0&&!uncertainJournal.entries.isEmpty(),"uncertain recovery preserves intent");
         Fake disk=new Fake();Journal broken=new Journal();broken.fail=true;
         try {new InputRouter(disk,broken).bindOne(HDMI);throw new AssertionError("journal write should fail");}
         catch(java.io.IOException expected){check(disk.adds==0,"journal failure blocks system write");}
