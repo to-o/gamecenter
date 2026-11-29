@@ -141,6 +141,29 @@ public final class CoreTests {
         check(SystemObservation.associations(mapped).known()&&"physical:test".equals(SystemObservation.associations(mapped).entries().get("pad")),"global descriptor map");
         check(!SystemObservation.associations(mapped.replace("uniqueId: ","invalid: ")).known(),"malformed descriptor map rejected");
         check(!SystemObservation.associations(mapped.replace("  mAdditionalDisplayInputProperties:","")).known(),"truncated global map rejected");
+        Fake cleanupFailure=new Fake(snap(HD,Frontend.DECK,Input.VERIFIED,true)) {
+            @Override public CoreService.Cleanup cleanupInput(boolean staleOnly) {
+                return staleOnly?CoreService.Cleanup.NONE:CoreService.Cleanup.BLOCKED;
+            }
+        };
+        try(CoreService c=new CoreService(cleanupFailure,80)){
+            cmd(c,START);
+            check(cmd(c,STOP).state()==State.DEGRADED,"stop reports incomplete cleanup");
+            c.onObservationChanged();Thread.sleep(120);
+            check(cleanupFailure.calls.get()==0,"incomplete stop does not automatically resume");
+        }
+        Fake staleRoute=new Fake(snap(null,Frontend.EMPTY,Input.NONE,false)) {
+            private boolean removed;
+            @Override public CoreService.Cleanup cleanupInput(boolean staleOnly) {
+                if(staleOnly&&!removed){removed=true;return CoreService.Cleanup.CHANGED;}
+                return CoreService.Cleanup.NONE;
+            }
+        };
+        try(CoreService c=new CoreService(staleRoute,80)){
+            check(cmd(c,START).state()==State.CONFIGURING,"HDMI removal schedules cleanup readback");
+            Thread.sleep(200);
+            check(cmd(c,STATUS).state()==State.IDLE,"stale cleanup completes before normal idle");
+        }
         InputRouterTests.run();
         passed+=InputRouterTests.passed;
         System.out.println("TOTAL PASS: "+passed);
