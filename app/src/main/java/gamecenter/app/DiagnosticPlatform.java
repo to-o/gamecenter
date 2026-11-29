@@ -1,67 +1,146 @@
 package gamecenter.app;
 
 import android.content.Context;
+import android.graphics.Point;
 import android.hardware.display.DisplayManager;
 import android.hardware.input.InputManager;
 import android.os.Bundle;
 import android.os.Process;
 import android.os.UserManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Display;
 import android.view.InputDevice;
 import gamecenter.core.CorePolicy;
 import gamecenter.core.CoreService;
+import gamecenter.core.SystemObservation;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
 
-final class DiagnosticPlatform implements CoreService.Platform {
+final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
+        DisplayManager.DisplayListener, InputManager.InputDeviceListener {
     private final Context context;
-    DiagnosticPlatform(Context context) { this.context = context; }
-
-    Bundle diagnostics() {
-        Bundle b = new Bundle();
-        b.putInt("rootUid", Process.myUid());
-        b.putInt("pid", Process.myPid());
-        try {
-            UserManager um = context.getSystemService(UserManager.class);
-            b.putString("userUnlocked", um == null ? "unknown" : String.valueOf(um.isUserUnlocked()));
-        } catch (RuntimeException e) { b.putString("userUnlocked", "unknown"); }
-        try {
-            DisplayManager dm = context.getSystemService(DisplayManager.class);
-            if (dm == null) throw new IllegalStateException("display service absent");
-            StringBuilder result = new StringBuilder();
-            for (Display d : dm.getDisplays()) {
-                Display.Mode mode = d.getMode();
-                result.append("Display ").append(d.getDisplayId()).append(": ")
-                    .append(d.getName()).append(" / ")
-                    .append(mode.getPhysicalWidth()).append("x").append(mode.getPhysicalHeight())
-                    .append("\n");
-            }
-            b.putString("displays", result.toString());
-        } catch (RuntimeException e) { b.putString("displays", "unknown"); }
-        try {
-            InputManager im = context.getSystemService(InputManager.class);
-            if (im == null) throw new IllegalStateException("input service absent");
-            StringBuilder result = new StringBuilder();
-            for (int id : im.getInputDeviceIds()) {
-                InputDevice d = im.getInputDevice(id);
-                if (d == null || d.isVirtual() || !d.isExternal()) continue;
-                int source = d.getSources();
-                if ((source & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD
-                    && (source & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) continue;
-                result.append(d.getName()).append(" (id ").append(id).append(")\n");
-            }
-            b.putString("gamepads", result.length() == 0 ? "none visible" : result.toString());
-        } catch (RuntimeException e) { b.putString("gamepads", "unknown"); }
-        return b;
+    private final DisplayManager displays;
+    private final InputManager inputs;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private volatile Runnable changed;
+    private volatile Bundle latest = new Bundle();
+    DiagnosticPlatform(Context context) {
+        this.context = context;
+        displays = context.getSystemService(DisplayManager.class);
+        inputs = context.getSystemService(InputManager.class);
     }
-
+    void register(Runnable callback) {
+        changed = callback;
+        if(displays!=null) displays.registerDisplayListener(this,handler);
+        if(inputs!=null) inputs.registerInputDeviceListener(this,handler);
+    }
+    private final Runnable dispatch = () -> { Runnable cb=changed; if(cb!=null)cb.run(); };
+    private void notifyChange() {
+        handler.removeCallbacks(dispatch);
+        handler.postDelayed(dispatch,500);
+    }
+    @Override public void onDisplayAdded(int id) { notifyChange(); }
+    @Override public void onDisplayRemoved(int id) { notifyChange(); }
+    @Override public void onDisplayChanged(int id) { notifyChange(); }
+    @Override public void onInputDeviceAdded(int id) { notifyChange(); }
+    @Override public void onInputDeviceRemoved(int id) { notifyChange(); }
+    @Override public void onInputDeviceChanged(int id) { notifyChange(); }
+    @Override public void close() {
+        changed=null;
+        handler.removeCallbacks(dispatch);
+        if(displays!=null)displays.unregisterDisplayListener(this);
+        if(inputs!=null)inputs.unregisterInputDeviceListener(this);
+    }
+    private record Pad(String name,String descriptor) {}
+    private Map<Integer,Pad> pads() {
+        Map<Integer,Pad> result=new HashMap<>();
+        for(int id:inputs.getInputDeviceIds()) {
+            InputDevice d=inputs.getInputDevice(id);
+            if(d==null)throw new IllegalStateException("device list changed");
+            if(d.isVirtual()||!d.isExternal())continue;
+            if(!d.supportsSource(InputDevice.SOURCE_GAMEPAD)&&!d.supportsSource(InputDevice.SOURCE_JOYSTICK))continue;
+            String descriptor=d.getDescriptor();
+            if(descriptor==null||descriptor.isBlank())throw new IllegalStateException("descriptor absent");
+            result.put(id,new Pad(d.getName(),descriptor));
+        }
+        return result;
+    }
+    Bundle diagnostics() { return new Bundle(latest); }
     @Override public CorePolicy.Snapshot observe() {
-        Bundle b = diagnostics();
-        // Read-only probe: public enumeration cannot prove physical identity,
-        // foreground, input association or boot readiness. Fail closed.
-        return new CorePolicy.Snapshot(false, "true".equals(b.getString("userUnlocked")),
-            Process.myUid() == 0, false, null, CorePolicy.Frontend.UNKNOWN,
-            CorePolicy.Input.UNKNOWN, false, false);
+        Bundle b=new Bundle();
+        b.putInt("rootUid",Process.myUid());
+        b.putInt("pid",Process.myPid());
+        boolean unlocked=false;
+        boolean systemReady=false;
+        boolean known=false;
+        boolean dependency=Process.myUid()==0&&displays!=null&&inputs!=null;
+        CorePolicy.Display hdmi=null;
+        CorePolicy.Frontend front=CorePolicy.Frontend.UNKNOWN;
+        CorePolicy.Input route=CorePolicy.Input.UNKNOWN;
+        boolean focusKnown=false,focused=false;
+        try {
+            UserManager um=context.getSystemService(UserManager.class);
+            unlocked=um!=null&&um.isUserUnlocked();
+            b.putString("userUnlocked",um==null?"unknown":String.valueOf(unlocked));
+            if(!dependency||!unlocked)throw new IllegalStateException("dependencies or unlock pending");
+            String displayDump=SystemProbe.read(SystemProbe.Query.DISPLAY);
+            SystemObservation.Displays target=SystemObservation.displays(displayDump);
+            known=target.known();
+            systemReady=known;
+            StringBuilder ds=new StringBuilder();
+            for(Display d:displays.getDisplays()) {
+                Display.Mode m=d.getMode();
+                ds.append("Display ").append(d.getDisplayId()).append(": ").append(d.getName())
+                    .append(" / ").append(m.getPhysicalWidth()).append("x").append(m.getPhysicalHeight()).append("\n");
+            }
+            b.putString("displays",ds.toString());
+            if(known&&target.target()!=null) {
+                Display d=displays.getDisplay(target.target().id());
+                if(d==null||!d.isValid())throw new IllegalStateException("HDMI disappeared");
+                Display.Mode m=d.getMode(); Point size=new Point(); d.getRealSize(size);
+                hdmi=new CorePolicy.Display(d.getDisplayId(),target.target().uniqueId(),
+                    m.getPhysicalWidth(),m.getPhysicalHeight(),size.x,size.y);
+                b.putString("hdmi",d.getDisplayId()+" / "+size.x+"x"+size.y);
+            }
+            Map<Integer,Pad> before=pads();
+            SystemObservation.Inputs obs=SystemObservation.inputs(SystemProbe.read(SystemProbe.Query.INPUT));
+            Map<Integer,Pad> after=pads();
+            boolean stable=before.equals(after)&&obs.known();
+            route=stable?CorePolicy.Input.NONE:CorePolicy.Input.UNKNOWN;
+            StringBuilder ps=new StringBuilder();
+            for(var e:after.entrySet()) {
+                SystemObservation.Route row=obs.routes().get(e.getKey());
+                CorePolicy.Input v=stable&&hdmi!=null&&row!=null&&Objects.equals(row.name(),e.getValue().name())
+                    ?row.classify(hdmi.uniqueId()):CorePolicy.Input.UNKNOWN;
+                ps.append(e.getValue().name()).append(" / ").append(v).append("\n");
+                if(v==CorePolicy.Input.UNKNOWN||route==CorePolicy.Input.UNKNOWN)route=CorePolicy.Input.UNKNOWN;
+                else if(v==CorePolicy.Input.CONFLICT||route==CorePolicy.Input.CONFLICT)route=CorePolicy.Input.CONFLICT;
+                else if(v==CorePolicy.Input.NEEDS_BIND||route==CorePolicy.Input.NEEDS_BIND)route=CorePolicy.Input.NEEDS_BIND;
+                else route=CorePolicy.Input.VERIFIED;
+            }
+            b.putString("gamepads",ps.length()==0?"none visible":ps.toString());
+            focusKnown=stable&&obs.focusId()!=null&&obs.focusId()>=0;
+            focused=focusKnown&&hdmi!=null&&obs.focusId()==hdmi.id();
+            if(hdmi!=null)front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),hdmi.id());
+            SystemObservation.Displays end=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
+            if(!target.equals(end))throw new IllegalStateException("HDMI changed during observation");
+        } catch(Exception e) {
+            // An observation failure never implies a disconnected or unbound device.
+            known=false;hdmi=null;route=CorePolicy.Input.UNKNOWN;
+            front=CorePolicy.Frontend.UNKNOWN;focusKnown=false;focused=false;
+            b.putString("observationError",e.getClass().getSimpleName());
+            b.putString("gamepads","unknown");
+        }
+        b.putString("route",route.name());
+        b.putString("frontend",front.name());
+        b.putString("focus",focusKnown?(focused?"HDMI":"other display"):"unknown");
+        latest=b;
+        return new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,route,focusKnown,focused);
     }
     @Override public void perform(CorePolicy.Action action, CorePolicy.Snapshot expected) {
+        // A write-capable backend is not enabled before ownership/rollback verification.
         throw new UnsupportedOperationException("read-only diagnostic build");
     }
 }
