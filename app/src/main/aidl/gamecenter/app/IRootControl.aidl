@@ -1,0 +1,9 @@
+package gamecenter.app;
+
+import android.os.Bundle;
+
+interface IRootControl {
+    Bundle getDiagnostics();
+    Bundle startDiagnostics();
+    Bundle stopDiagnostics();
+}
