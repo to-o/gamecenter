@@ -14,6 +14,7 @@ public final class CoreService implements AutoCloseable {
     public interface Platform {
         Snapshot observe() throws Exception;
         default boolean writesEnabled() { return true; }
+        default boolean verifiedProgress(Action action) { return false; }
         default Cleanup cleanupInput(boolean staleOnly) throws Exception { return Cleanup.NONE; }
         default void returnHome(int displayId, Snapshot expected) throws Exception {throw new UnsupportedOperationException("Home unavailable");}
         /**
@@ -41,7 +42,7 @@ public final class CoreService implements AutoCloseable {
     private volatile boolean closed;
     private boolean active, automaticLauncher, manualFocus;
     private String session;
-    private long generation;
+    private volatile long generation;
     private Status status = new Status(State.STOPPED, "not started", null, Action.NONE, 0, 0);
 
     public CoreService(Platform platform) { this(platform, 1000); }
@@ -101,10 +102,11 @@ public final class CoreService implements AutoCloseable {
     /** Only the known external game session may be returned to Jarn; no game termination. */
     public void onExternalHome(int displayId) {
         if(closed||displayId<=1||!homeQueued.compareAndSet(false,true))return;
+        long eventGeneration=generation;
         try {
             queue.schedule(()->{
                 homeQueued.set(false);
-                if(!active||closed||!platform.writesEnabled())return;
+                if(!active||closed||eventGeneration!=generation||!platform.writesEnabled())return;
                 try {
                     Snapshot s=platform.observe();
                     if(!s.systemReady()||!s.unlocked()||!s.dependencyReady()||!s.displayKnown()
@@ -184,7 +186,10 @@ public final class CoreService implements AutoCloseable {
         }
         attempts.put(d.action(), ++count);
         set(d.state(), d.reason(), s, d.action(), count);
-        try { platform.perform(d.action(), s); }
+        try {
+            platform.perform(d.action(), s);
+            if(d.action()==Action.BIND_INPUT && platform.verifiedProgress(d.action()))attempts.remove(d.action());
+        }
         catch (Exception e) {
             set(State.RECOVERING, "operation failed: " + d.action(), s, d.action(), count);
         }
