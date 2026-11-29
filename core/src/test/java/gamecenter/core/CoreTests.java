@@ -164,6 +164,42 @@ public final class CoreTests {
             Thread.sleep(200);
             check(cmd(c,STATUS).state()==State.IDLE,"stale cleanup completes before normal idle");
         }
+        check(SystemObservation.deckTask(activities,11)==162,"resolve exact Jarn task for explicit focus");
+        check(SystemObservation.deckTask(activities,0)==null,"never focus unrelated display");
+        check(SystemObservation.deckTask(activities+"\nDisplay #11 (activities from top to bottom):\n    topResumedActivity=ActivityRecord{456 u0 jr.brian.home/jr.brian.jarnfe.shell.JarnDeckActivity t163}",11)==null,"ambiguous Jarn task rejected");
+        String gameDump=activities.replace("jr.brian.home/jr.brian.jarnfe.shell.JarnDeckActivity","dev.eden.eden_emulator/.GameActivity");
+        check(SystemObservation.frontend(gameDump,11)==Frontend.GAME&&"dev.eden.eden_emulator/.GameActivity#162".equals(SystemObservation.gameTask(gameDump,11)),"known game task identity");
+        HomeEventPolicy home=new HomeEventPolicy();
+        String down="D/PhoneWindowManagerExt: interceptKeyTi code=3 down=true repeatCount=0 displayId=11 interactive=true";
+        String up=down.replace("down=true","down=false");
+        check(home.accept(up,100)==null,"Home up alone ignored");
+        check(home.accept(down,200)==null&&Integer.valueOf(11).equals(home.accept(up,350)),"paired short external Home");
+        check(home.accept(down,500)==null&&home.accept(up,600)==null,"Home debounce");
+        check(home.accept(down,2000)==null&&home.accept(up,2900)==null,"long Home ignored");
+        check(home.accept(down.replace("displayId=11","displayId=0"),4000)==null&&home.accept(up.replace("displayId=11","displayId=0"),4100)==null,"inner Home ignored");
+        check(home.accept(down.replace("code=3","code=96"),5000)==null&&home.accept(up,5100)==null,"other controller key ignored");
+        Fake homePlatform=new Fake(snap(HD,Frontend.GAME,Input.VERIFIED,true)) {
+            @Override public void returnHome(int displayId,Snapshot expected){calls.incrementAndGet();}
+        };
+        try(CoreService c=new CoreService(homePlatform,80)){
+            cmd(c,START);
+            c.onExternalHome(0);Thread.sleep(450);
+            check(homePlatform.calls.get()==0,"no inner Home dispatch");
+            c.onExternalHome(HD.id());Thread.sleep(650);
+            check(homePlatform.calls.get()==1,"Home event reaches single core queue");
+            c.onExternalHome(HD.id());cmd(c,STOP);Thread.sleep(450);
+            check(homePlatform.calls.get()==1,"stopped service ignores queued Home");
+            cmd(c,START);
+            c.onExternalHome(HD.id());cmd(c,RESTART);Thread.sleep(450);
+            check(homePlatform.calls.get()==1,"old-generation Home ignored after restart");
+        }
+        Fake protectedHome=new Fake(snap(HD,Frontend.OTHER,Input.VERIFIED,true)) {
+            @Override public void returnHome(int displayId,Snapshot expected){calls.incrementAndGet();}
+        };
+        try(CoreService c=new CoreService(protectedHome,80)){
+            cmd(c,START);c.onExternalHome(HD.id());Thread.sleep(450);
+            check(protectedHome.calls.get()==0,"unclassified foreground protected from Home");
+        }
         InputRouterTests.run();
         passed+=InputRouterTests.passed;
         System.out.println("TOTAL PASS: "+passed);
