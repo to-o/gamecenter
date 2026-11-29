@@ -16,6 +16,7 @@ public final class CoreService implements AutoCloseable {
         default boolean writesEnabled() { return true; }
         default boolean verifiedProgress(Action action) { return false; }
         default Cleanup cleanupInput(boolean staleOnly) throws Exception { return Cleanup.NONE; }
+        default Cleanup recoverInput() throws Exception {return Cleanup.BLOCKED;}
         default void returnHome(int displayId, Snapshot expected) throws Exception {throw new UnsupportedOperationException("Home unavailable");}
         /**
          * Re-read and validate physical display/session and action preconditions immediately
@@ -24,7 +25,7 @@ public final class CoreService implements AutoCloseable {
          */
         void perform(Action action, Snapshot expected) throws Exception;
     }
-    public enum Command { START, STOP, RESTART, REPAIR, STATUS }
+    public enum Command { START, STOP, RESTART, REPAIR, STATUS, RECOVER_INPUT }
     public record Status(State state, String reason, Snapshot observation, Action pending,
                          int attempts, long generation) {}
     private final Platform platform;
@@ -79,6 +80,17 @@ public final class CoreService implements AutoCloseable {
                                 automaticLauncher = true; manualFocus = true;
                                 reconcile();
                             }
+                        }
+                        case RECOVER_INPUT -> {
+                            active=false; reset();
+                            Cleanup recovered=Cleanup.BLOCKED;
+                            try {if(platform.writesEnabled())recovered=platform.recoverInput();}
+                            catch(Exception ignored){}
+                            set(State.DEGRADED,recovered==Cleanup.CHANGED
+                                ? "one stale intent reconciled; check remaining records before stop"
+                                : recovered==Cleanup.NONE ? "no unresolved route; explicit stop to finish"
+                                : "manual route recovery not verified",null,Action.NONE,0);
+                            try {platform.observe();}catch(Exception ignored){}
                         }
                         case STATUS -> {}
                     }
