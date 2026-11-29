@@ -1,6 +1,7 @@
 package gamecenter.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
@@ -27,7 +28,7 @@ public final class MainActivity extends Activity {
     private boolean requested, destroyed, busy;
     private long generation;
     private TextView output;
-    private Button connect, refresh, stop, autostart, repair, restart;
+    private Button connect, refresh, stop, autostart, repair, restart, trial;
     private enum Request { START, STATUS, REPAIR, RESTART }
     private Intent daemonIntent() {
         return new Intent(this, GameCenterRootService.class)
@@ -69,9 +70,11 @@ public final class MainActivity extends Activity {
         restart = button(layout, "重启 Root 服务进程", v -> stopForRestart(true));
         stop = button(layout, "停止 Root 服务", v -> stop());
         autostart = button(layout, "开机自启", v -> toggleAuto());
+        trial = button(layout, "系统操作试验模式", v -> toggleTrial());
+        trial.setVisibility(BuildConfig.TRIAL_WRITES ? View.VISIBLE : View.GONE);
         output = new TextView(this);
         output.setTextSize(16);
-        output.setText("只读验证版。连接需用户授权 Root；不会修改 HDMI 或手柄绑定。");
+        output.setText(BuildConfig.TRIAL_WRITES ? "试验版默认只读；必须明确启用系统操作。" : "只读验证版。连接需用户授权 Root；不会修改 HDMI 或手柄绑定。");
         layout.addView(output);
         scroll.addView(layout);
         setContentView(scroll);
@@ -86,6 +89,9 @@ public final class MainActivity extends Activity {
     }
     private void renderButtons() {
         connect.setEnabled(!requested && !busy && !restartPending);
+        boolean enabled = new WritePolicy(this).enabled();
+        trial.setText(enabled ? "关闭试验模式（先停止核心服务）" : "启用系统操作试验模式");
+        trial.setEnabled(!requested && !busy && !restartPending && !new StartupPolicy(this).read().run());
         refresh.setEnabled(remote != null && !busy && !restartPending);
         repair.setEnabled(remote != null && !busy && !restartPending);
         restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0);
@@ -93,6 +99,18 @@ public final class MainActivity extends Activity {
         stop.setEnabled(!busy && !restartPending && (remote != null || requested || policy.run()));
         autostart.setText(policy.auto() ? "关闭开机自启" : "启用开机自启");
         autostart.setEnabled(!busy && !restartPending && (policy.auto() || remote != null));
+    }
+    private void toggleTrial() {
+        if(requested||busy||restartPending||new StartupPolicy(this).read().run())return;
+        WritePolicy policy=new WritePolicy(this);
+        boolean enable=!policy.enabled();
+        new AlertDialog.Builder(this).setTitle(enable?"启用试验模式？":"关闭试验模式？")
+            .setMessage(enable?"仅在已验证 ADB/scrcpy 恢复通道、已停止其他自动路由写入者且确认可恢复时启用。此模式尚未通过真机验收，可能影响外屏输入。开启后由你手动启动服务。":"确认服务已退出、绑定已清理；关闭后仅执行只读诊断。")
+            .setNegativeButton("取消",null).setPositiveButton("确认",(d,w)->{
+                try{policy.set(enable);output.setText(enable?"已保存试验授权，手动启动后生效。":"已关闭试验模式。");}
+                catch(Exception e){output.setText("保存试验配置失败。");}
+                renderButtons();
+            }).show();
     }
     private boolean persist(boolean auto, boolean run) {
         try { new StartupPolicy(this).write(new StartupPolicy.Value(auto, run)); return true; }
@@ -149,6 +167,7 @@ public final class MainActivity extends Activity {
                 if (b.containsKey("error")) result = "调用失败：" + b.getString("error");
                 else result = "Root UID: " + b.getInt("rootUid", -1)
                     + "\nPID: " + b.getInt("pid", -1)
+                    + "\n运行模式: " + (b.getBoolean("readOnly",true)?"只读":"试验写入")
                     + "\n状态: " + b.getString("state")
                     + "\n说明: " + b.getString("reason")
                     + "\n用户解锁: " + b.getString("userUnlocked")
