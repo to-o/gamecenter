@@ -1,0 +1,188 @@
+# GameCenter 统一外屏管理系统架构设计
+
+| 项目 | 内容 |
+|---|---|
+| 版本 | v1.0 架构基线 |
+| 日期 | 2026-11-29 |
+| 状态 | 设计方向已确认；实现与真机验收待完成 |
+| 主工程 | to-o/gamecenter |
+| 目标设备 | Galaxy Z Flip5（SM-F7310），Android 16 / One UI 8，Root，内屏损坏 |
+
+## 1. 背景及范围
+
+现有研究方案使用 Extend、Jarn、Shizuku 与两个 Python/ADB 监听脚本。独立 HDMI 启动及 UHD 外屏 1080p 逻辑分辨率热插拔恢复已通过实际测试；重启后监听进程消失、手柄关联丢失、Jarn 冷启动 Stage→Deck 失败，曾需人工恢复。手柄关联与输入焦点必须分别验证。
+
+第一期仅交付三个核心需求：
+1. 开机自动启动、统一服务保活。
+2. 手柄自动识别、绑定 HDMI、重连及焦点恢复。
+3. 独立管理界面：状态、启停、重启、一键修复、日志。
+
+目标体验：重启后无需操作损坏的内屏，连接电视和打开手柄即可使用游戏中心；发生故障可通过外屏、scrcpy 或独立应急通道修复。游戏库、模拟器 ROM 管理、性能监控等暂不纳入第一期。
+
+## 2. 架构决策 ADR-001
+
+采用 **原生 Android APK + 单一 Root 核心服务 + 轻量 Magisk 启动和恢复入口**。独立 GameCenter 仓库为正式主工程，Extend Fork 仅作为可复用代码与系统接口来源；Jarn 继续作为游戏前端。
+
+- 所有常驻业务由一个核心实例执行，控制器仅是代码模块，不是独立进程、守护脚本或重复调度器。
+- 管理界面独立于核心生命周期；界面退出不停止核心，核心退出也能经独立控制通道恢复。
+- Magisk 只负责启动、监督、维护模式及应急恢复，不实现第二套显示/输入业务。
+- 正式运行不依赖 Python、ADB、Termux、PRoot、MMRL、runit 或 WebUI 容器。ADB/scrcpy 可用于诊断及独立恢复。
+- 优先复用 Extend 的显示和输入特权接口，参考 Shizuku Root UserService、Binder；具体 root Java 进程托管和 IPC 注册方式需先原型验证，不假设普通 Service 自动取得 root。
+- 优先原生 API 和特权 Binder；必要时才评估局部 LSPosed/Framework 适配。
+- 保持游戏直接在物理 HDMI 渲染，不默认引入镜像编解码或输入转发。
+
+```mermaid
+flowchart TD
+    UI["GameCenter APK 管理界面"] -->|"受控 Binder/AIDL"| Q
+    BOOT["Magisk 启动/监督/恢复入口"] --> Q
+    UI -->|"核心离线：独立恢复通道"| BOOT
+    subgraph CORE["GameCenter Core：唯一业务常驻实例"]
+      Q["串行事件队列 · 状态机 · 配置 · 日志"]
+      Q --> D["DisplayController"]
+      Q --> I["InputController"]
+      Q --> L["LauncherController"]
+      Q --> H["HomeController"]
+      Q --> R["RecoveryController"]
+      Q --> S["ServiceController"]
+    end
+    D --> API["Android API / 特权 Binder"]
+    I --> API
+    L --> API
+    H --> API
+    R --> API
+    S --> API
+    API --> OS["One UI / Android Framework"]
+    L --> J["Jarn 游戏中心"]
+```
+
+## 3. 模块职责
+
+| 模块 | 职责 |
+|---|---|
+| app | 状态查询、命令提交、结果展示、确认与日志；适配电视 DPAD、手柄、鼠标、触屏、scrcpy |
+| core | 唯一核心实例、统一事件队列、状态、控制器生命周期、配置及日志 |
+| DisplayController | 识别可信物理 HDMI，处理连接/断开/模式变化，分辨率策略与读回验证 |
+| InputController | 枚举外部非虚拟 GAMEPAD/JOYSTICK，建立 Descriptor 到物理 Unique ID 关联，支持多手柄、重连、校验及焦点修复 |
+| LauncherController | 指定 HDMI 启动 Jarn，验证 Stage/Deck、实际窗口与焦点；保护运行中的游戏 |
+| HomeController | 外屏游戏会话快捷返回，避免影响内屏；现有 logcat 补偿只作临时兼容原型 |
+| ServiceController | 状态、统一启停和命令接口，与独立监督入口协作 |
+| RecoveryController | 依赖恢复、有限重试、错误分类、诊断与一键修复 |
+| privileged | 特权接口、版本适配、权限检查、Binder death/reconnect、调用校验 |
+| magisk | 轻量启动及监督，等待系统就绪、互斥、退避、维护模式、回退 |
+
+## 4. 生命周期与状态机
+
+```mermaid
+stateDiagram-v2
+    [*] --> WAIT_SYSTEM
+    WAIT_SYSTEM --> WAIT_UNLOCK: 系统就绪但未解锁
+    WAIT_SYSTEM --> IDLE: 依赖及用户就绪
+    WAIT_UNLOCK --> IDLE: 用户解锁
+    IDLE --> CONNECTING: HDMI 接入
+    CONNECTING --> CONFIGURING: 显示器就绪
+    CONFIGURING --> READY: 分辨率/前端/输入校验
+    READY --> GAMING: 游戏启动
+    GAMING --> READY: 返回或退出
+    CONNECTING --> RECOVERING: 初始化失败
+    CONFIGURING --> RECOVERING: 配置失败
+    READY --> RECOVERING: 依赖异常
+    GAMING --> RECOVERING: 依赖异常
+    RECOVERING --> CONFIGURING: 安全重试
+    RECOVERING --> DEGRADED: 重试耗尽
+    DEGRADED --> CONNECTING: 新事件或手动修复
+    CONNECTING --> IDLE: HDMI 断开
+    CONFIGURING --> IDLE: HDMI 断开
+    READY --> IDLE: HDMI 断开
+    GAMING --> IDLE: HDMI 断开
+    RECOVERING --> IDLE: HDMI 断开
+    DEGRADED --> IDLE: HDMI 断开
+```
+
+- 开机等待 boot_completed、必要系统服务及用户解锁；Direct Boot 只进行允许的健康检查，不绕过锁屏或自动解锁。首次解锁的恢复能力单独验证。
+- DisplayListener 和 InputDeviceListener 回调统一投递至串行事件队列，去抖、按连接代次取消过期任务；耗时 Binder/IO 不阻塞 UI 主线程。
+- 已连接、已配置、已校验分别管理；失败不能永久标为完成。有限重试与退避；超限进入 DEGRADED 并允许手动修复。
+- supervisor 区分用户主动 stop、禁用自启、异常退出；用户 stop 后不立即自动拉起；restart 先确认旧实例退出再启动；防止崩溃循环。
+- 服务重启先重新发现实际状态，不盲目抢占已运行游戏。
+
+## 5. HDMI 分辨率与游戏中心
+
+- 动态识别可信物理 HDMI，排除内屏、封面屏、scrcpy 私有虚拟显示器；多个物理 HDMI 时遵循明确目标策略，不猜测。
+- 保存物理显示器配置，不能依赖动态 Display ID。UHD 外屏默认逻辑 1920×1080，2K/1080p 保留原生逻辑模式，可手动覆盖。逻辑覆盖并非改变 HDMI 物理输出模式。
+- 实测 One UI 新连接无 Activity 时 wm size 可能静默不生效；需要分阶段初始化并校验。允许安全地先启动前端，再对分辨率做有限重试，不因此强停游戏。
+- Jarn 当前使用 Stage 公开入口、内部 Deck 切换；需验证冷启动与已有任务两条路径。Jarn 页面记忆保留，不假定固定 Canvas。对失败提供明确状态与手动恢复，避免无条件重复切换。
+- 只在合法连接边沿、游戏退出或用户明确请求时启动前端；若游戏正在前台，默认保留会话。焦点、窗口 Surface 与实际外屏画面分别验收。
+
+## 6. 手柄管理
+
+- 依据 Android InputDevice 的 GAMEPAD/JOYSTICK 与 isExternal，过滤鼠标、普通键盘、内部和虚拟设备；不限定品牌及连接方式。
+- 复用 Extend IInputManager.addUniqueIdAssociationByDescriptor，兼容性回退须验证。使用 Descriptor 与物理 Display Unique ID；数字 ID 只用于当前操作，不持久化。
+- 开机、HDMI 重连、手柄新增/重连、Binder 恢复、手动修复均触发统一 reconcile。
+- 系统关联必须读回并验证，内存缓存不能当作成功证据。区分本服务拥有的关联与用户/其他组件的关联；安全解绑/还原，避免覆盖非本服务配置；防止 input changed 自触发风暴。
+- scrcpy 控制内屏时保持外屏手柄关联；输入焦点可能仍需恢复，不以关联成功替代实体按键测试。
+- Home 仅处理指定外屏会话与手柄，避免系统 Home 被全局抢占；若系统策略在无障碍前消耗 Home，优先查证可用特权路径，必要时评估局部 Hook。
+
+## 7. 管理界面及控制契约
+
+首页显示：核心状态、开机自启、依赖状态、物理 HDMI 与逻辑分辨率、Jarn/游戏状态、手柄连接/绑定、最近异常及日志。区分实际读回、请求中、失败及未知状态。
+
+操作：启动、停止、重启、启用/禁用开机自启、一键修复、重新绑定手柄、恢复游戏中心、恢复外屏焦点、设置 1080p、查看/导出脱敏日志。支持电视 DPAD/手柄，也可在内屏经 scrcpy 操作。
+
+统一控制命令（拟定契约，不代表已实现）：
+- status, start, stop, restart, repair, logs, enable, disable
+- rebind-input, restore-launcher, restore-focus, apply-display-policy
+
+Binder/AIDL 使用明确类型请求、权限校验、调用者 UID/签名验证、任务 ID 与结构化执行结果；不暴露任意 shell、任意系统命令或未认证网络接口。核心离线时，独立特权恢复入口仍可执行受限 start/restart/status。停止/重启服务不等同于停止游戏或重启手机。
+
+一键修复顺序：检查依赖与核心健康 → 恢复服务 → 识别 HDMI → 校验分辨率 → 恢复输入关联 → 检查外屏焦点 → 必要时恢复 Jarn。游戏运行时只做无破坏性修复，涉及会话/分辨率重建须提示并确认。
+
+## 8. 工程与交付
+
+```text
+gamecenter/
+├── app/             # 管理界面 Android APK
+├── core/            # 唯一后台业务服务
+├── privileged/      # 系统特权 API / IPC
+├── magisk/          # 开机启动及独立恢复入口
+├── tests/           # 单测、集成及验收
+├── docs/
+└── .github/workflows/
+```
+
+以上为目标结构，初始仓库仅保存设计文档。Kotlin/Java 为主要实现语言；配置采用版本化 JSON，原子写入；日志有限保留、轮转及脱敏。APK 固定独立 applicationId、持久签名及递增 versionCode；GitHub Actions 构建、签名及校验 APK/证书指纹/SHA256，私钥只保存在用户安全备份及受控 Secrets，不进入仓库。新工程不能假定继承官方 Extend 签名或已配置 Secrets。最终交付一个 APK 和一个轻量 Magisk 启动模块。
+
+## 9. 迁移与恢复
+
+1. 保留现有官方 Extend、Jarn 与 Python 原型，建立独立控制通道并核验。
+2. 先实现核心接口和只读诊断，验证 root 进程启动、IPC、服务健康及退出。
+3. 逐项迁移 HDMI、分辨率、前端、手柄、Home 逻辑，禁止旧新实例同时修改同一系统状态。
+4. 完成管理 UI、固定签名构建与服务监督。先不替换官方 APK，不默认修改全局 Home、系统服务或内屏。
+5. 真机验证通过后再停用旧 Python 监听，保留旧版与恢复操作说明。
+6. 确认独立恢复通道、首次解锁及回退后，才经用户同意做重启测试；不清除个人数据/游戏存档。
+
+## 10. 开发及验收
+
+| 编号 | 工作 | 验收标准 | 当前状态 |
+|---|---|---|---|
+| GC-01 | Root 核心与 IPC | 一个核心实例，授权客户端可查询和控制，未授权拒绝 | 待开发 |
+| GC-02 | Magisk 启动/保活 | 开机就绪后恢复；主动 stop 不被拉起；异常退出限次恢复 | 待开发 |
+| GC-03 | HDMI 与分辨率 | UHD 实际拔插、同 ID 模式变化和冷启动均恢复 1080p，内屏不变 | 旧原型部分验证 |
+| GC-04 | Jarn 恢复 | 冷/热启动均进入 HDMI Deck；不抢占游戏 | 旧原型部分验证 |
+| GC-05 | 手柄路由 | Switch Pro、GameSir 等实体手柄及多手柄，先后接入、休眠、HDMI 拔插均可操作外屏 | Extend 源码原型，未真机验收 |
+| GC-06 | 焦点与 Home | scrcpy 内屏使用后可恢复外屏控制，Home 返回不强停游戏 | 旧原型部分验证 |
+| GC-07 | 管理界面 | 核心正常与异常时可执行启停、重启、修复、日志查询 | 待开发 |
+| GC-08 | CI 固定签名 | 构建、验签、同签名覆盖升级成功，签名私钥不公开 | 待开发 |
+| GC-09 | 端到端恢复 | 内屏损坏条件下，实际重启、服务崩溃及拔插后恢复；有独立回退路径 | 待验证 |
+
+开发顺序：GC-01/02 → GC-03/04/05 → GC-06/07 → GC-08/09。CI 可并行准备；任何自动化测试都不能替代实体手柄、物理电视画面及真实重启验收。每轮实机测试记录命令、环境、结果和证据边界，区分 PASS、FAIL、PARTIAL、NOT TESTED。
+
+## 11. 参考工程
+
+- [原研究项目及真机验证](https://github.com/to-o/android-external-game-launcher-research)
+- [Extend Fork](https://github.com/to-o/android-display-extend/tree/develop/gamepad-router)
+- [Extend 上游](https://github.com/jqssun/android-display-extend)（参考 v0.0.27）
+- [Shizuku](https://github.com/RikkaApps/Shizuku)
+- [Magisk](https://github.com/topjohnwu/Magisk)
+- [Jarn](https://github.com/BrianJr03/Jarngreipr)
+- [scrcpy](https://github.com/Genymobile/scrcpy)
+
+复用代码前核对上游许可证、依赖及版本，保留必要版权/许可声明。新仓库不提交设备唯一标识、签名密钥、ADB 凭据、私人截图。本文是经用户确认的架构方向，不代表任何新服务已安装或验收完成。
