@@ -25,13 +25,14 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     private final DisplayManager displays;
     private final InputManager inputs;
     // Enable only after signed on-device authorization and independent recovery checks.
-    private static final boolean SYSTEM_WRITE_ENABLED = false;
+    private final WritePolicy writePolicy;
     private final InputRouter router;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile Runnable changed;
     private volatile Bundle latest = new Bundle();
     DiagnosticPlatform(Context context) {
         this.context = context;
+        writePolicy = new WritePolicy(context);
         displays = context.getSystemService(DisplayManager.class);
         inputs = context.getSystemService(InputManager.class);
         router = inputs == null ? null : new InputRouter(new AndroidInputBackend(inputs),new AndroidRouteJournal(context));
@@ -149,9 +150,9 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         latest=b;
         return new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,route,focusKnown,focused);
     }
-    @Override public boolean writesEnabled() { return SYSTEM_WRITE_ENABLED; }
+    @Override public boolean writesEnabled() { return writePolicy.enabled(); }
     @Override public CoreService.Cleanup cleanupInput(boolean staleOnly) throws Exception {
-        if(!SYSTEM_WRITE_ENABLED||router==null)return CoreService.Cleanup.NONE;
+        if(!writePolicy.enabled()||router==null)return CoreService.Cleanup.NONE;
         if(router.unresolvedCount()!=0)return CoreService.Cleanup.BLOCKED;
         var r=staleOnly?router.releaseStaleOne():router.releaseAll(false,16);
         if(r==InputRouter.Result.NO_CHANGE)return CoreService.Cleanup.NONE;
@@ -160,7 +161,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         return router.ownedCount()==0?CoreService.Cleanup.NONE:CoreService.Cleanup.BLOCKED;
     }
     @Override public void perform(CorePolicy.Action action, CorePolicy.Snapshot expected) {
-        if (!SYSTEM_WRITE_ENABLED || expected.hdmi() == null) throw new UnsupportedOperationException("read-only diagnostic build");
+        if (!writePolicy.enabled() || expected.hdmi() == null) throw new UnsupportedOperationException("read-only diagnostic build");
         try {
             if (action != CorePolicy.Action.BIND_INPUT) { ExternalDisplayActions.perform(action,expected); return; }
             if(router==null)throw new IllegalStateException("input service unavailable");
