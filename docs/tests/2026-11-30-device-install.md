@@ -1,0 +1,9 @@
+# GC-01 / GC-07 — first signed APK install and Root authorization
+
+2026-11-30 (local). User approved continuing the requested read-only APK installation. GitHub Actions signed artifact run 46282295117, artifact 15318901151. Downloaded using authenticated CLI; SHA256SUMS verified for APK and Magisk ZIP, expected signer certificate fingerprint matched b171fb842a07afcb11be0d7ebdc119956d84abe8b362a9dfa3313f5bd744796b. Installed APK only via adb on SM-F7310 after confirming RUNNING_UNLOCKED, versionCode=2, versionName=0.2.0-candidate. PASS.
+
+Launched MainActivity on dynamically discovered HDMI display 11 with Jarn Deck foreground before launch (no running game). am start Status: ok, TotalTime 276 ms. Captured and inspected actual external screen /tmp/gamecenter-initial.png on device: native UI, start/stop/refresh/restart/boot/recovery/trial controls, default read-only, no trial authorization. PASS for launch/render; screenshot kept on device, not committed.
+
+Tapped only the connection/start button using the confirmed external display coordinates. Android showed com.topjohnwu.magisk/.ui.surequest.SuRequestActivity on display 0 (broken inner screen). Only normal app UID process visible, no confirmed root host. Prompt subsequently disappeared and Samsung launcher resumed on display 0; no root grant observed. Root IPC NOT TESTED, blocked by initial Magisk authorization. Do not infer denial vs timeout from absence alone. No automatic grant attempted, no Root permission checks bypassed.
+
+Next: user opens scrcpy for internal display, closes/reopens GameCenter as needed, triggers Connect, grants the GameCenter Magisk prompt, then verify Root UID 0, actual observations, PID stability, restart/stop in read-only mode. Source fix for timeout retry committed; installed APK still original signed v0.2.0 candidate. No system trial mode enabled, no Magisk module installed, no reboot, no old watcher stopped, no game saves or other app modified.
