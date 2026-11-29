@@ -10,6 +10,7 @@ import static gamecenter.core.CorePolicy.*;
 public final class CoreService implements AutoCloseable {
     public interface Platform {
         Snapshot observe() throws Exception;
+        default boolean writesEnabled() { return true; }
         /**
          * Re-read and validate physical display/session and action preconditions immediately
          * before changing the system. Return only after submission; observe() verifies results.
@@ -54,7 +55,7 @@ public final class CoreService implements AutoCloseable {
                             set(State.STOPPED, "user stopped", null, Action.NONE, 0);
                         }
                         case RESTART -> {
-                            // Logical restart only. A separate supervisor handles process restart.
+                            // Logical restart only. Process restart is a separate manual control operation.
                             active = true; reset(); reconcile();
                         }
                         case REPAIR -> {
@@ -124,6 +125,9 @@ public final class CoreService implements AutoCloseable {
         Decision d = CorePolicy.evaluate(s, active, automaticLauncher, manualFocus);
         if (d.action() == Action.NONE) {
             cancelRetry(); set(d.state(), d.reason(), s, Action.NONE, 0); return;
+        }
+        if (!platform.writesEnabled()) {
+            cancelRetry(); set(State.DEGRADED, "read-only: proposed " + d.action(), s, d.action(), 0); return;
         }
         int count = attempts.getOrDefault(d.action(), 0);
         if (count >= 3) {
