@@ -161,6 +161,13 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         if(staleOnly)return CoreService.Cleanup.CHANGED;
         return router.ownedCount()==0?CoreService.Cleanup.NONE:CoreService.Cleanup.BLOCKED;
     }
+    @Override public CoreService.Cleanup recoverInput() throws Exception {
+        if(!writePolicy.enabled()||router==null||new StartupPolicy(context).read().run())
+            return CoreService.Cleanup.BLOCKED;
+        var r=router.recoverUnresolvedOne();
+        return r==InputRouter.Result.CHANGED?CoreService.Cleanup.CHANGED:
+            r==InputRouter.Result.NO_CHANGE?CoreService.Cleanup.NONE:CoreService.Cleanup.BLOCKED;
+    }
     @Override public boolean verifiedProgress(CorePolicy.Action action) {return action==CorePolicy.Action.BIND_INPUT&&progress;}
     @Override public void returnHome(int displayId, CorePolicy.Snapshot expected) throws Exception {
         if(!writesEnabled()||!new StartupPolicy(context).read().run())throw new SecurityException("read-only build");
