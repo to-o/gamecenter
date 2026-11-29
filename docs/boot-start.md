@@ -12,3 +12,6 @@
 
 ## 验证
 CI 对一次性启动策略进行 shell 语法检查与 7 项纯策略断言；不再统计已删除的 14 项监督策略测试。既有 19 项 JVM 核心测试仍适用。签名、Android 构建与真机结果分别记录。
+
+- [一次性启动 CI 46272698442](https://github.com/to-o/gamecenter/actions/runs/46272698442)：成功，7/7。
+- [移除 RootHealth 后的 Android 编译](https://github.com/to-o/gamecenter/actions/runs/46272707760)：独立构建任务，实机尚未安装。
