@@ -157,6 +157,7 @@ public final class SystemObservation {
         if(top==null)return seen && !hasActivity ? CorePolicy.Frontend.EMPTY : CorePolicy.Frontend.UNKNOWN;
         if(top.equals("jr.brian.home/jr.brian.jarnfe.shell.JarnDeckActivity"))return CorePolicy.Frontend.DECK;
         if(top.equals("jr.brian.home/jr.brian.jarnfe.shell.JarnStageActivity"))return CorePolicy.Frontend.STAGE;
+        if(top.startsWith("org.nx2a.supermarioodyssey/") || top.startsWith("dev.eden.eden_emulator/"))return CorePolicy.Frontend.GAME;
         return CorePolicy.Frontend.OTHER;
     }
 }
