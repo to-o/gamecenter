@@ -2,6 +2,7 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <application android:label="GameCenter" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <receiver android:name=".BootstrapReceiver" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
