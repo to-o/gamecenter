@@ -1,0 +1,153 @@
+package gamecenter.core;
+
+import java.util.EnumMap;
+import java.util.Objects;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import static gamecenter.core.CorePolicy.*;
+
+/** One serialized coordinator. A privileged host must enforce process-level uniqueness and caller authorization. */
+public final class CoreService implements AutoCloseable {
+    public interface Platform {
+        Snapshot observe() throws Exception;
+        /**
+         * Re-read and validate physical display/session and action preconditions immediately
+         * before changing the system. Return only after submission; observe() verifies results.
+         * No game termination, blind input override, or arbitrary command execution.
+         */
+        void perform(Action action, Snapshot expected) throws Exception;
+    }
+    public enum Command { START, STOP, RESTART, REPAIR, STATUS }
+    public record Status(State state, String reason, Snapshot observation, Action pending,
+                         int attempts, long generation) {}
+    private final Platform platform;
+    private final ScheduledThreadPoolExecutor queue = new ScheduledThreadPoolExecutor(1);
+    private final AtomicBoolean changeQueued = new AtomicBoolean();
+    private final EnumMap<Action, Integer> attempts = new EnumMap<>(Action.class);
+    private final long retryMillis;
+    private ScheduledFuture<?> retry;
+    private volatile boolean closed;
+    private boolean active, automaticLauncher, manualFocus;
+    private String session;
+    private long generation;
+    private Status status = new Status(State.STOPPED, "not started", null, Action.NONE, 0, 0);
+
+    public CoreService(Platform platform) { this(platform, 1000); }
+    CoreService(Platform platform, long retryMillis) {
+        this.platform = Objects.requireNonNull(platform);
+        if (retryMillis < 1) throw new IllegalArgumentException("retryMillis");
+        this.retryMillis = retryMillis;
+        queue.setRemoveOnCancelPolicy(true);
+    }
+    public CompletableFuture<Status> submit(Command command) {
+        Objects.requireNonNull(command);
+        CompletableFuture<Status> result = new CompletableFuture<>();
+        try {
+            queue.execute(() -> {
+                try {
+                    switch (command) {
+                        case START -> {
+                            if (!active) { active = true; reset(); reconcile(); }
+                        }
+                        case STOP -> {
+                            active = false; reset();
+                            set(State.STOPPED, "user stopped", null, Action.NONE, 0);
+                        }
+                        case RESTART -> {
+                            // Logical restart only. A separate supervisor handles process restart.
+                            active = true; reset(); reconcile();
+                        }
+                        case REPAIR -> {
+                            if (active) {
+                                cancelRetry(); attempts.clear();
+                                automaticLauncher = true; manualFocus = true;
+                                reconcile();
+                            }
+                        }
+                        case STATUS -> {}
+                    }
+                    result.complete(status);
+                } catch (RuntimeException e) { result.completeExceptionally(e); }
+            });
+        } catch (RejectedExecutionException e) { result.completeExceptionally(e); }
+        return result;
+    }
+    /** Coalesces callbacks; never executes a second concurrent controller task. */
+    public void onObservationChanged() {
+        if (closed || !changeQueued.compareAndSet(false, true)) return;
+        try {
+            queue.execute(() -> {
+                changeQueued.set(false);
+                if (active) reconcile();
+            });
+        } catch (RejectedExecutionException e) { changeQueued.set(false); }
+    }
+    private void reset() {
+        cancelRetry(); attempts.clear(); session = null;
+        automaticLauncher = false; manualFocus = false; generation++;
+    }
+    private void cancelRetry() {
+        if (retry != null) { retry.cancel(false); retry = null; }
+    }
+    private void scheduleRetry() {
+        if (retry != null && !retry.isDone()) return;
+        retry = queue.schedule(() -> {
+            retry = null;
+            if (active) reconcile();
+        }, retryMillis, TimeUnit.MILLISECONDS);
+    }
+    private void reconcile() {
+        if (!active || closed) return;
+        Snapshot s;
+        try { s = Objects.requireNonNull(platform.observe()); }
+        catch (Exception e) {
+            cancelRetry();
+            set(State.DEGRADED, "observation failed", null, Action.NONE, 0);
+            return;
+        }
+        if (s.displayKnown()) {
+            String current = s.hdmi() == null ? null : s.hdmi().sessionKey();
+            if (!Objects.equals(session, current)) {
+                cancelRetry(); attempts.clear();
+                session = current; generation++;
+                automaticLauncher = current != null; manualFocus = false;
+            }
+        }
+        if (s.frontend() == Frontend.DECK || s.frontend() == Frontend.GAME ||
+            s.frontend() == Frontend.OTHER) automaticLauncher = false;
+        if (s.focusKnown() && s.externalFocus()) manualFocus = false;
+        // Clear an action's retry budget only after affirmative observation of success.
+        if (s.hdmi() != null && s.hdmi().displayReady()) attempts.remove(Action.APPLY_DISPLAY);
+        if (s.frontend() == Frontend.DECK) attempts.remove(Action.RESTORE_LAUNCHER);
+        if (s.input() == Input.VERIFIED || s.input() == Input.NONE) attempts.remove(Action.BIND_INPUT);
+        if (s.focusKnown() && s.externalFocus()) attempts.remove(Action.RESTORE_FOCUS);
+        Decision d = CorePolicy.evaluate(s, active, automaticLauncher, manualFocus);
+        if (d.action() == Action.NONE) {
+            cancelRetry(); set(d.state(), d.reason(), s, Action.NONE, 0); return;
+        }
+        int count = attempts.getOrDefault(d.action(), 0);
+        if (count >= 3) {
+            cancelRetry(); set(State.DEGRADED, "retry budget exhausted: " + d.action(), s, d.action(), count);
+            return;
+        }
+        // Callback storms must not bypass the retry interval.
+        if (retry != null && !retry.isDone()) {
+            set(d.state(), "awaiting readback", s, d.action(), count); return;
+        }
+        attempts.put(d.action(), ++count);
+        set(d.state(), d.reason(), s, d.action(), count);
+        try { platform.perform(d.action(), s); }
+        catch (Exception e) {
+            set(State.RECOVERING, "operation failed: " + d.action(), s, d.action(), count);
+        }
+        // A successful call is not proof of success. Always re-observe on the next cycle.
+        scheduleRetry();
+    }
+    private void set(State state, String reason, Snapshot s, Action action, int count) {
+        status = new Status(state, reason, s, action, count, generation);
+    }
+    @Override public void close() {
+        closed = true;
+        queue.shutdownNow();
+    }
+}
