@@ -130,6 +130,10 @@ public final class MainActivity extends Activity {
                     + "\n状态: " + b.getString("state")
                     + "\n说明: " + b.getString("reason")
                     + "\n用户解锁: " + b.getString("userUnlocked")
+                    + "\nHDMI: " + b.getString("hdmi", "unknown")
+                    + "\n路由: " + b.getString("route", "unknown")
+                    + "\n前台: " + b.getString("frontend", "unknown")
+                    + "\n焦点: " + b.getString("focus", "unknown")
                     + "\n\n显示器（枚举，不代表已绑定）\n" + b.getString("displays")
                     + "\n手柄（枚举，不代表可操作）\n" + b.getString("gamepads");
             } catch (Exception e) { result = "IPC 失败：" + e.getClass().getSimpleName(); }
