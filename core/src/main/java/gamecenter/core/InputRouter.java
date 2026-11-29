@@ -1,0 +1,94 @@
+package gamecenter.core;
+
+import java.util.*;
+
+/**
+ * Single-queue descriptor transactions. Backend reads must be complete and fresh.
+ * Exclusive routing ownership is a deployment prerequisite: Android has no CAS or owner token.
+ */
+public final class InputRouter {
+    public record Device(String descriptor, CorePolicy.Input route) {
+        public Device {
+            if (descriptor == null || descriptor.isBlank()) throw new IllegalArgumentException("descriptor");
+            Objects.requireNonNull(route);
+        }
+    }
+    public record View(boolean known, SystemObservation.Hdmi target,
+                       List<Device> devices, Map<String,String> associations) {
+        public View { devices=List.copyOf(devices); associations=Map.copyOf(associations); }
+    }
+    public interface Backend {
+        View read() throws Exception;
+        void add(String descriptor, String target) throws Exception;
+        void remove(String descriptor) throws Exception;
+    }
+    public enum Result { CHANGED, NO_CHANGE, CONFLICT, UNKNOWN, NOT_VERIFIED }
+    private final Backend backend;
+    // Deliberately process-local. Never adopt pre-existing or ambiguous mappings.
+    private final Map<String,String> owned=new HashMap<>();
+    public InputRouter(Backend backend) { this.backend=Objects.requireNonNull(backend); }
+    public int ownedCount() { return owned.size(); }
+
+    /** Bind at most one unbound descriptor. Retry/reconcile is owned by CoreService. */
+    public Result bindOne(SystemObservation.Hdmi expected) throws Exception {
+        Objects.requireNonNull(expected);
+        View v=backend.read();
+        if (!v.known()||!expected.equals(v.target())) return Result.UNKNOWN;
+        Set<String> seen=new HashSet<>();
+        for (Device d:v.devices()) {
+            if(!seen.add(d.descriptor())||d.route()==CorePolicy.Input.UNKNOWN) return Result.UNKNOWN;
+            String existing=v.associations().get(d.descriptor());
+            if(d.route()==CorePolicy.Input.CONFLICT ||
+                (existing!=null&&!expected.uniqueId().equals(existing))) return Result.CONFLICT;
+            if(d.route()==CorePolicy.Input.VERIFIED && !expected.uniqueId().equals(existing))
+                return Result.UNKNOWN;
+            if(d.route()==CorePolicy.Input.NEEDS_BIND && existing!=null) return Result.UNKNOWN;
+            if(d.route()!=CorePolicy.Input.NEEDS_BIND&&d.route()!=CorePolicy.Input.VERIFIED)
+                return Result.UNKNOWN;
+        }
+        for(Device d:v.devices()) {
+            if(d.route()!=CorePolicy.Input.NEEDS_BIND) continue;
+            // Re-read immediately before mutation; no unconditional removal/overwrite.
+            View check=backend.read();
+            if(!v.equals(check))return Result.UNKNOWN;
+            backend.add(d.descriptor(),expected.uniqueId());
+            View after=backend.read();
+            if(!after.known()||!expected.equals(after.target())
+                ||!expected.uniqueId().equals(after.associations().get(d.descriptor())))
+                return Result.NOT_VERIFIED;
+            long verified=after.devices().stream().filter(x->x.descriptor().equals(d.descriptor())
+                &&x.route()==CorePolicy.Input.VERIFIED).count();
+            if(verified!=1)return Result.NOT_VERIFIED;
+            owned.put(d.descriptor(),expected.uniqueId());
+            return Result.CHANGED;
+        }
+        return Result.NO_CHANGE;
+    }
+
+    /**
+     * Remove only a mapping verified as created in this process and still identical.
+     * May be called after unplug using Java service global association readback.
+     * A crash or unverifiable add is NOT automatically adopted or cleaned up.
+     */
+    public Result releaseOne() throws Exception {
+        if(owned.isEmpty())return Result.NO_CHANGE;
+        View v=backend.read();
+        if(!v.known())return Result.UNKNOWN;
+        for(var e:new ArrayList<>(owned.entrySet())) {
+            String existing=v.associations().get(e.getKey());
+            if(existing==null) { owned.remove(e.getKey()); continue; }
+            if(!e.getValue().equals(existing)) {
+                owned.remove(e.getKey()); // Other writer changed it; never remove.
+                return Result.CONFLICT;
+            }
+            View check=backend.read();
+            if(!v.equals(check))return Result.UNKNOWN;
+            backend.remove(e.getKey());
+            View after=backend.read();
+            if(!after.known()||after.associations().containsKey(e.getKey()))return Result.NOT_VERIFIED;
+            owned.remove(e.getKey());
+            return Result.CHANGED;
+        }
+        return Result.NO_CHANGE;
+    }
+}
