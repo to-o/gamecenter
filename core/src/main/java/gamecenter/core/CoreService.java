@@ -13,6 +13,7 @@ public final class CoreService implements AutoCloseable {
         Snapshot observe() throws Exception;
         default boolean writesEnabled() { return true; }
         default Cleanup cleanupInput(boolean staleOnly) throws Exception { return Cleanup.NONE; }
+        default void returnHome(int displayId, Snapshot expected) throws Exception {throw new UnsupportedOperationException("Home unavailable");}
         /**
          * Re-read and validate physical display/session and action preconditions immediately
          * before changing the system. Return only after submission; observe() verifies results.
@@ -86,6 +87,26 @@ public final class CoreService implements AutoCloseable {
                 if (active) reconcile();
             });
         } catch (RejectedExecutionException e) { changeQueued.set(false); }
+    }
+    private final AtomicBoolean homeQueued=new AtomicBoolean();
+    /** Only the known external game session may be returned to Jarn; no game termination. */
+    public void onExternalHome(int displayId) {
+        if(closed||displayId<=1||!homeQueued.compareAndSet(false,true))return;
+        try {
+            queue.schedule(()->{
+                homeQueued.set(false);
+                if(!active||closed||!platform.writesEnabled())return;
+                try {
+                    Snapshot s=platform.observe();
+                    if(!s.systemReady()||!s.unlocked()||!s.dependencyReady()||!s.displayKnown()
+                        ||s.hdmi()==null||s.hdmi().id()!=displayId||s.frontend()!=Frontend.GAME)return;
+                    platform.returnHome(displayId,s);
+                    automaticLauncher=true;
+                    attempts.remove(Action.RESTORE_LAUNCHER);
+                    scheduleRetry();
+                }catch(Exception e){set(State.DEGRADED,"Home compensation not verified",null,Action.NONE,0);}
+            },350,TimeUnit.MILLISECONDS);
+        } catch(RejectedExecutionException e){homeQueued.set(false);}
     }
     private void reset() {
         cancelRetry(); attempts.clear(); session = null;
