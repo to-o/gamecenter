@@ -23,10 +23,33 @@ public final class InputRouter {
         void remove(String descriptor) throws Exception;
     }
     public enum Result { CHANGED, NO_CHANGE, CONFLICT, UNKNOWN, NOT_VERIFIED }
+    /** Durable intent record; never grants permission to remove a prior process's mapping. */
+    public record Entry(String target, boolean verified) {}
+    public interface Journal {
+        Map<String,Entry> read() throws Exception;
+        void put(String descriptor, Entry entry) throws Exception;
+        void remove(String descriptor) throws Exception;
+    }
+    private static final class MemoryJournal implements Journal {
+        private final Map<String,Entry> data=new HashMap<>();
+        public Map<String,Entry> read(){return Map.copyOf(data);}
+        public void put(String descriptor,Entry entry){data.put(descriptor,entry);}
+        public void remove(String descriptor){data.remove(descriptor);}
+    }
     private final Backend backend;
+    private final Journal journal;
     // Deliberately process-local. Never adopt pre-existing or ambiguous mappings.
     private final Map<String,String> owned=new HashMap<>();
-    public InputRouter(Backend backend) { this.backend=Objects.requireNonNull(backend); }
+    public InputRouter(Backend backend) { this(backend,new MemoryJournal()); }
+    public InputRouter(Backend backend,Journal journal) {
+        this.backend=Objects.requireNonNull(backend); this.journal=Objects.requireNonNull(journal);
+    }
+    public int unresolvedCount() throws Exception {
+        int count=0;
+        for(var e:journal.read().entrySet())
+            if(!e.getValue().verified()||!e.getValue().target().equals(owned.get(e.getKey())))count++;
+        return count;
+    }
     public int ownedCount() { return owned.size(); }
     /** Snapshot only; callers must not infer system ownership from this map alone. */
     public Map<String,String> ownedSnapshot() { return Map.copyOf(owned); }
@@ -36,6 +59,8 @@ public final class InputRouter {
         Objects.requireNonNull(expected);
         View v=backend.read();
         if (!v.known()||!expected.equals(v.target())) return Result.UNKNOWN;
+        // Previous-process or unverified intent requires manual recovery. Never adopt it.
+        if(unresolvedCount()!=0)return Result.UNKNOWN;
         Set<String> seen=new HashSet<>();
         for (Device d:v.devices()) {
             if(!seen.add(d.descriptor())||d.route()==CorePolicy.Input.UNKNOWN) return Result.UNKNOWN;
@@ -53,6 +78,8 @@ public final class InputRouter {
             // Re-read immediately before mutation; no unconditional removal/overwrite.
             View check=backend.read();
             if(!v.equals(check))return Result.UNKNOWN;
+            if(owned.size()>=16)return Result.UNKNOWN;
+            journal.put(d.descriptor(),new Entry(expected.uniqueId(),false));
             backend.add(d.descriptor(),expected.uniqueId());
             View after=backend.read();
             if(!after.known()||!expected.equals(after.target())
@@ -61,6 +88,7 @@ public final class InputRouter {
             long verified=after.devices().stream().filter(x->x.descriptor().equals(d.descriptor())
                 &&x.route()==CorePolicy.Input.VERIFIED).count();
             if(verified!=1)return Result.NOT_VERIFIED;
+            journal.put(d.descriptor(),new Entry(expected.uniqueId(),true));
             owned.put(d.descriptor(),expected.uniqueId());
             return Result.CHANGED;
         }
@@ -82,8 +110,9 @@ public final class InputRouter {
             if(staleOnly && v.target()!=null && e.getValue().equals(v.target().uniqueId())
                 && v.devices().stream().anyMatch(d -> d.descriptor().equals(e.getKey()))) continue;
             String existing=v.associations().get(e.getKey());
-            if(existing==null) { owned.remove(e.getKey()); continue; }
+            if(existing==null) { journal.remove(e.getKey()); owned.remove(e.getKey()); continue; }
             if(!e.getValue().equals(existing)) {
+                journal.remove(e.getKey());
                 owned.remove(e.getKey()); // Other writer changed it; never remove.
                 return Result.CONFLICT;
             }
@@ -92,6 +121,7 @@ public final class InputRouter {
             backend.remove(e.getKey());
             View after=backend.read();
             if(!after.known()||after.associations().containsKey(e.getKey()))return Result.NOT_VERIFIED;
+            journal.remove(e.getKey());
             owned.remove(e.getKey());
             return Result.CHANGED;
         }
