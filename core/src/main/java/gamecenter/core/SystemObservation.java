@@ -139,6 +139,25 @@ public final class SystemObservation {
         }
         return task;
     }
+    /** Exact current allowlisted game identity, including task, for Home compensation. */
+    public static String gameTask(String dump,int target) {
+        if(frontend(dump,target)!=CorePolicy.Frontend.GAME)return null;
+        boolean inside=false;
+        String result=null;
+        Pattern p=Pattern.compile("topResumedActivity=ActivityRecord\\{[^}]*? u0 ((?:org\\.nx2a\\.supermarioodyssey|dev\\.eden\\.eden_emulator)/\\S+) t(\\d+)");
+        for(String line:dump.split("\\R")) {
+            Matcher d=TASK_DISPLAY.matcher(line);
+            if(d.matches()){inside=Integer.parseInt(d.group(1))==target;continue;}
+            if(!inside)continue;
+            Matcher m=p.matcher(line);
+            if(m.find()) {
+                String value=m.group(1)+"#"+m.group(2);
+                if(result!=null&&!result.equals(value))return null;
+                result=value;
+            }
+        }
+        return result;
+    }
     /** Only an explicit known Jarn component or a known empty task section is classified. */
     public static CorePolicy.Frontend frontend(String dump,int target) {
         boolean inside=false, seen=false, hasActivity=false;
