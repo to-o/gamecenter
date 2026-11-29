@@ -1,6 +1,8 @@
 package gamecenter.core;
 
 import java.util.EnumMap;
+import java.util.ArrayDeque;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -26,6 +28,12 @@ public final class CoreService implements AutoCloseable {
                          int attempts, long generation) {}
     private final Platform platform;
     private final ScheduledThreadPoolExecutor queue = new ScheduledThreadPoolExecutor(1);
+    private final ArrayDeque<String> eventLog=new ArrayDeque<>();
+    public synchronized String recentLog() {return String.join("\n",eventLog);}
+    private synchronized void log(String line) {
+        if(eventLog.size()>=80)eventLog.removeFirst();
+        eventLog.addLast(Instant.now()+" "+line);
+    }
     private final AtomicBoolean changeQueued = new AtomicBoolean();
     private final EnumMap<Action, Integer> attempts = new EnumMap<>(Action.class);
     private final long retryMillis;
@@ -49,6 +57,7 @@ public final class CoreService implements AutoCloseable {
         try {
             queue.execute(() -> {
                 try {
+                    if(command!=Command.STATUS)log("command "+command);
                     switch (command) {
                         case START -> {
                             if (!active) { active = true; reset(); reconcile(); }
@@ -188,6 +197,8 @@ public final class CoreService implements AutoCloseable {
         catch (Exception e) { return Cleanup.BLOCKED; }
     }
     private void set(State state, String reason, Snapshot s, Action action, int count) {
+        if(status.state()!=state || !status.reason().equals(reason) || status.pending()!=action || status.attempts()!=count)
+            log(state+" / "+reason+" / "+action+" / attempt="+count);
         status = new Status(state, reason, s, action, count, generation);
     }
     @Override public void close() {
