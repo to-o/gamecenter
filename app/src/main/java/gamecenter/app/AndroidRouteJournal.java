@@ -3,6 +3,7 @@ package gamecenter.app;
 import android.content.Context;
 import android.util.AtomicFile;
 import gamecenter.core.InputRouter;
+import gamecenter.core.SystemObservation;
 import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -45,7 +46,7 @@ final class AndroidRouteJournal implements InputRouter.Journal {
         while(keys.hasNext()) {
             String key=keys.next(); JSONObject row=entries.getJSONObject(key);
             String target=row.getString("target");
-            if(key.isBlank()||key.length()>256||!target.startsWith("physical:")||target.length()>256)
+            if(key.isBlank()||key.length()>256||!SystemObservation.isPhysicalUniqueId(target)||target.length()>256)
                 throw new IOException("invalid journal entry");
             out.put(key,new InputRouter.Entry(target,row.getBoolean("verified")));
         }
