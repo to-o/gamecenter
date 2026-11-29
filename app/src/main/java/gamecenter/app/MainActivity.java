@@ -21,7 +21,8 @@ public final class MainActivity extends Activity {
     private boolean requested, destroyed, busy;
     private long generation;
     private TextView output;
-    private Button connect, refresh, stop, autostart;
+    private Button connect, refresh, stop, autostart, repair, restart;
+    private enum Request { START, STATUS, REPAIR, RESTART }
     private Intent daemonIntent() {
         return new Intent(this, GameCenterRootService.class)
             .addCategory(RootService.CATEGORY_DAEMON_MODE);
@@ -33,13 +34,15 @@ public final class MainActivity extends Activity {
             generation++;
             busy = false;
             renderButtons();
-            query(true);
+            query(Request.START);
         }
         @Override public void onServiceDisconnected(ComponentName name) {
+            if(destroyed)return;
             remote = null;
             busy = false;
+            requested = false;
             generation++;
-            output.setText("Root 服务连接已断开；请重新打开管理界面后连接。");
+            output.setText("Root 服务连接已断开；可手动重新连接。");
             renderButtons();
         }
     };
@@ -55,7 +58,9 @@ public final class MainActivity extends Activity {
         title.setTextSize(24);
         layout.addView(title);
         connect = button(layout, "连接 / 启动 Root 服务", v -> connect());
-        refresh = button(layout, "刷新设备状态", v -> query(false));
+        refresh = button(layout, "刷新设备状态", v -> query(Request.STATUS));
+        repair = button(layout, "重新检查外屏与手柄", v -> query(Request.REPAIR));
+        restart = button(layout, "重启核心调度（不重启进程）", v -> query(Request.RESTART));
         stop = button(layout, "停止 Root 服务", v -> stop());
         autostart = button(layout, "开机自启", v -> toggleAuto());
         output = new TextView(this);
@@ -76,6 +81,8 @@ public final class MainActivity extends Activity {
     private void renderButtons() {
         connect.setEnabled(!requested && !busy);
         refresh.setEnabled(remote != null && !busy);
+        repair.setEnabled(remote != null && !busy);
+        restart.setEnabled(remote != null && !busy);
         StartupPolicy.Value policy = new StartupPolicy(this).read();
         stop.setEnabled(!busy && (remote != null || requested || policy.run()));
         autostart.setText(policy.auto() ? "关闭开机自启" : "启用开机自启");
@@ -114,7 +121,7 @@ public final class MainActivity extends Activity {
             }
         }, 15000);
     }
-    private void query(boolean start) {
+    private void query(Request request) {
         IRootControl service = remote;
         if (service == null || busy) return;
         busy = true;
@@ -123,7 +130,12 @@ public final class MainActivity extends Activity {
         worker.execute(() -> {
             String result;
             try {
-                Bundle b = start ? service.startDiagnostics() : service.getDiagnostics();
+                Bundle b = switch(request) {
+                    case START -> service.startDiagnostics();
+                    case STATUS -> service.getDiagnostics();
+                    case REPAIR -> service.repairDiagnostics();
+                    case RESTART -> service.restartDiagnostics();
+                };
                 if (b.containsKey("error")) result = "调用失败：" + b.getString("error");
                 else result = "Root UID: " + b.getInt("rootUid", -1)
                     + "\nPID: " + b.getInt("pid", -1)
@@ -134,6 +146,9 @@ public final class MainActivity extends Activity {
                     + "\n路由: " + b.getString("route", "unknown")
                     + "\n前台: " + b.getString("frontend", "unknown")
                     + "\n焦点: " + b.getString("focus", "unknown")
+                    + "\n待执行: " + b.getString("pending", "NONE")
+                    + "\n本进程绑定记录: " + b.getInt("ownedRoutes", 0)
+                    + "\n待人工核对记录: " + b.getInt("unresolvedRoutes", -1)
                     + "\n\n显示器（枚举，不代表已绑定）\n" + b.getString("displays")
                     + "\n手柄（枚举，不代表可操作）\n" + b.getString("gamepads");
             } catch (Exception e) { result = "IPC 失败：" + e.getClass().getSimpleName(); }
@@ -149,6 +164,29 @@ public final class MainActivity extends Activity {
     private void stop() {
         if (busy) return;
         if (!persist(new StartupPolicy(this).read().auto(), false)) return;
+        IRootControl service = remote;
+        if (service != null) {
+            busy = true; renderButtons();
+            long attempt = generation;
+            worker.execute(() -> {
+                boolean clean = false;
+                try { Bundle b = service.stopDiagnostics(); clean = "STOPPED".equals(b.getString("state")); }
+                catch (Exception ignored) {}
+                boolean confirmed = clean;
+                runOnUiThread(() -> {
+                    if(destroyed || attempt != generation)return;
+                    busy = false;
+                    if(confirmed) finishStop();
+                    else {output.setText("停止调度或清理未确认，保留服务连接以便恢复。");renderButtons();}
+                });
+            });
+            return;
+        }
+        // Offline stop only persists intent, not an unverified process termination.
+        output.setText("已保存停止意图；服务未连接，无法确认进程状态。");
+        renderButtons();
+    }
+    private void finishStop() {
         generation++;
         remote = null;
         busy = false;
