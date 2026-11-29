@@ -1,4 +1,4 @@
-name: Lifecycle checks
+name: Boot startup checks
 on:
   push:
     branches: ["develop/core-foundation"]
@@ -7,11 +7,11 @@ on:
 permissions:
   contents: read
 jobs:
-  supervisor:
+  boot:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Validate supervisor shell
+      - name: Validate one-shot boot shell
         run: |
           sh -n magisk/service.sh
           sh magisk/service.sh --self-test
