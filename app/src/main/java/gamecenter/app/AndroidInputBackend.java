@@ -42,7 +42,9 @@ final class AndroidInputBackend implements InputRouter.Backend {
             CorePolicy.Input route=CorePolicy.Input.UNKNOWN;
             if(known&&before.target()!=null&&row!=null&&Objects.equals(d.name(),row.name()))
                 route=row.classify(before.target().uniqueId());
-            observations.add(new InputRouter.Device(d.descriptor(),route));
+            String readerTarget=known&&row!=null&&row.complete()&&row.external()&&Objects.equals(d.name(),row.name())
+                ?row.descriptorTarget():null;
+            observations.add(new InputRouter.Device(d.descriptor(),route,readerTarget));
         }
         return new InputRouter.View(known,before.target(),observations,global.entries());
     }
