@@ -1,0 +1,54 @@
+package gamecenter.app;
+
+import android.content.Intent;
+import android.os.Binder;
+import android.os.Bundle;
+import android.os.IBinder;
+import android.os.Process;
+import com.topjohnwu.superuser.ipc.RootService;
+import gamecenter.core.CoreService;
+import java.util.concurrent.TimeUnit;
+
+public final class GameCenterRootService extends RootService {
+    private CoreService core;
+    private DiagnosticPlatform platform;
+    private int allowedUid = -1;
+
+    @Override public void onCreate() {
+        super.onCreate();
+        if (Process.myUid() != 0) throw new SecurityException("Root host requires UID 0");
+        allowedUid = getApplicationInfo().uid;
+        if (allowedUid < 10000) throw new SecurityException("Invalid client application UID");
+        platform = new DiagnosticPlatform(this);
+        core = new CoreService(platform);
+    }
+    private void authorize() {
+        if (Binder.getCallingUid() != allowedUid) throw new SecurityException("Unauthorized caller");
+    }
+    private Bundle query(CoreService.Command command) {
+        authorize();
+        long token = Binder.clearCallingIdentity();
+        try {
+            CoreService.Status state = core.submit(command).get(5, TimeUnit.SECONDS);
+            Bundle b = platform.diagnostics();
+            b.putString("state", state.state().name());
+            b.putString("reason", state.reason());
+            b.putBoolean("readOnly", true);
+            return b;
+        } catch (Exception e) {
+            Bundle b = new Bundle();
+            b.putString("error", e.getClass().getSimpleName());
+            return b;
+        } finally { Binder.restoreCallingIdentity(token); }
+    }
+    private final IRootControl.Stub api = new IRootControl.Stub() {
+        @Override public Bundle getDiagnostics() { return query(CoreService.Command.STATUS); }
+        @Override public Bundle startDiagnostics() { return query(CoreService.Command.START); }
+        @Override public Bundle stopDiagnostics() { return query(CoreService.Command.STOP); }
+    };
+    @Override public IBinder onBind(Intent intent) { return api; }
+    @Override public void onDestroy() {
+        if (core != null) core.close();
+        super.onDestroy();
+    }
+}
