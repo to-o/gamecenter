@@ -135,6 +135,14 @@ public final class CoreTests {
             var state=cmd(c,START);
             check(state.pending()==Action.BIND_INPUT&&state.state()==State.DEGRADED&&diagnostic.calls.get()==0,"read-only plans never perform writes");
         }
+        String javaDump="Input Manager Service (Java) State:\n  Static Associations:\n    port: x display: 1\n  mAdditionalDisplayInputProperties:\n";
+        check(SystemObservation.associations(javaDump).known()&&SystemObservation.associations(javaDump).entries().isEmpty(),"global empty map");
+        String mapped=javaDump.replace("  mAdditional","  Unique Id Associations:\n    descriptor: pad uniqueId: physical:test\n  mAdditional");
+        check(SystemObservation.associations(mapped).known()&&"physical:test".equals(SystemObservation.associations(mapped).entries().get("pad")),"global descriptor map");
+        check(!SystemObservation.associations(mapped.replace("uniqueId: ","invalid: ")).known(),"malformed descriptor map rejected");
+        check(!SystemObservation.associations(mapped.replace("  mAdditionalDisplayInputProperties:","")).known(),"truncated global map rejected");
+        InputRouterTests.run();
+        passed+=InputRouterTests.passed;
         System.out.println("TOTAL PASS: "+passed);
     }
 }
