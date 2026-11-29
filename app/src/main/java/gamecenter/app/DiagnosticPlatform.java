@@ -25,7 +25,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     private final DisplayManager displays;
     private final InputManager inputs;
     // Enable only after signed on-device authorization and independent recovery checks.
-    private static final boolean INPUT_WRITE_ENABLED = false;
+    private static final boolean SYSTEM_WRITE_ENABLED = false;
     private final InputRouter router;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile Runnable changed;
@@ -149,20 +149,21 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         latest=b;
         return new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,route,focusKnown,focused);
     }
-    @Override public boolean writesEnabled() { return INPUT_WRITE_ENABLED; }
+    @Override public boolean writesEnabled() { return SYSTEM_WRITE_ENABLED; }
     @Override public CoreService.Cleanup cleanupInput(boolean staleOnly) throws Exception {
-        if(!INPUT_WRITE_ENABLED||router==null)return CoreService.Cleanup.NONE;
+        if(!SYSTEM_WRITE_ENABLED||router==null)return CoreService.Cleanup.NONE;
         if(router.unresolvedCount()!=0)return CoreService.Cleanup.BLOCKED;
-        var r=staleOnly?router.releaseStaleOne():router.releaseOne();
+        var r=staleOnly?router.releaseStaleOne():router.releaseAll(false,16);
         if(r==InputRouter.Result.NO_CHANGE)return CoreService.Cleanup.NONE;
         if(r!=InputRouter.Result.CHANGED)return CoreService.Cleanup.BLOCKED;
         if(staleOnly)return CoreService.Cleanup.CHANGED;
         return router.ownedCount()==0?CoreService.Cleanup.NONE:CoreService.Cleanup.BLOCKED;
     }
     @Override public void perform(CorePolicy.Action action, CorePolicy.Snapshot expected) {
-        if (!INPUT_WRITE_ENABLED || router == null || action != CorePolicy.Action.BIND_INPUT
-            || expected.hdmi() == null) throw new UnsupportedOperationException("read-only diagnostic build");
+        if (!SYSTEM_WRITE_ENABLED || expected.hdmi() == null) throw new UnsupportedOperationException("read-only diagnostic build");
         try {
+            if (action != CorePolicy.Action.BIND_INPUT) { ExternalDisplayActions.perform(action,expected); return; }
+            if(router==null)throw new IllegalStateException("input service unavailable");
             var result = router.bindOne(new SystemObservation.Hdmi(expected.hdmi().id(), expected.hdmi().uniqueId()));
             if (result != InputRouter.Result.CHANGED && result != InputRouter.Result.NO_CHANGE)
                 throw new IllegalStateException("binding not verified: " + result);
