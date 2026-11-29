@@ -74,6 +74,7 @@ public final class MainActivity extends Activity {
         trial.setVisibility(BuildConfig.TRIAL_WRITES ? View.VISIBLE : View.GONE);
         output = new TextView(this);
         output.setTextSize(16);
+        output.setTextIsSelectable(true);
         output.setText(BuildConfig.TRIAL_WRITES ? "试验版默认只读；必须明确启用系统操作。" : "只读验证版。连接需用户授权 Root；不会修改 HDMI 或手柄绑定。");
         layout.addView(output);
         scroll.addView(layout);
@@ -176,10 +177,12 @@ public final class MainActivity extends Activity {
                     + "\n前台: " + b.getString("frontend", "unknown")
                     + "\n焦点: " + b.getString("focus", "unknown")
                     + "\n待执行: " + b.getString("pending", "NONE")
+                    + "\nHome 事件源: " + (b.getBoolean("homeObserver")?"运行中":"未运行")
                     + "\n本进程绑定记录: " + b.getInt("ownedRoutes", 0)
                     + "\n待人工核对记录: " + b.getInt("unresolvedRoutes", -1)
                     + "\n\n显示器（枚举，不代表已绑定）\n" + b.getString("displays")
-                    + "\n手柄（枚举，不代表可操作）\n" + b.getString("gamepads");
+                    + "\n手柄（枚举，不代表可操作）\n" + b.getString("gamepads")
+                    + "\n\n本次服务运行日志（最多80条）\n" + b.getString("logs","");
             } catch (Exception e) { result = "IPC 失败：" + e.getClass().getSimpleName(); }
             String message = result;
             int pid=observedPid;
