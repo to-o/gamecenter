@@ -46,6 +46,7 @@ public final class GameCenterRootService extends RootService {
             b.putString("reason", state.reason());
             b.putBoolean("readOnly", !platform.writesEnabled());
             b.putString("pending", state.pending().name());
+            b.putString("logs",core.recentLog());
             return b;
         } catch (Exception e) {
             Bundle b = new Bundle();
