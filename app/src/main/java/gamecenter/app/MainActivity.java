@@ -66,7 +66,7 @@ public final class MainActivity extends Activity {
         layout.addView(title);
         connect = button(layout, "连接 / 启动 Root 服务", v -> connect());
         refresh = button(layout, "刷新设备状态", v -> query(Request.STATUS));
-        repair = button(layout, "重新检查外屏与手柄", v -> query(Request.REPAIR));
+        repair = button(layout, "退出管理界面并重新检查外屏与手柄", v -> repairAfterHandoff());
         restart = button(layout, "重启 Root 服务进程", v -> stopForRestart(true));
         stop = button(layout, "停止 Root 服务", v -> stop());
         autostart = button(layout, "开机自启", v -> toggleAuto());
@@ -167,6 +167,26 @@ public final class MainActivity extends Activity {
                 renderButtons();
             }
         }, 15000);
+    }
+    /** Explicit user action: remove our own management task from foreground before repair.
+     * The core still revalidates the target and protects any unrelated foreground app.
+     * No periodic checks, no global focus override, and no action after destruction.
+     */
+    private void repairAfterHandoff() {
+        if(remote==null||busy||restartPending)return;
+        long attempt=generation;
+        busy=true;renderButtons();
+        output.setText("退出管理界面后重新检查外屏；其他应用不会被强制退出。");
+        if(!moveTaskToBack(true)) {
+            busy=false;
+            output.setText("无法退出管理界面，未执行外屏修复。");
+            renderButtons();return;
+        }
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(()->{
+            if(destroyed||attempt!=generation||remote==null)return;
+            busy=false;
+            query(Request.REPAIR);
+        },500);
     }
     private void query(Request request) {
         IRootControl service = remote;
