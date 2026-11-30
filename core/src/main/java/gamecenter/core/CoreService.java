@@ -138,7 +138,8 @@ public final class CoreService implements AutoCloseable {
                     hdmi.automaticLauncher=true;hdmi.attempts.remove(Action.RESTORE_LAUNCHER);
                     scheduleRetry();
                 }
-                // Do not inject again on timeout; readback is observation only.
+                // Schedule a single fresh business observation; never repeat the remote key.
+                onObservationChanged();
                 result.complete(status);
             }catch(Exception ex){result.completeExceptionally(ex);}
         });}catch(RejectedExecutionException ex){result.completeExceptionally(ex);}

@@ -25,7 +25,7 @@ public final class MainActivity extends Activity {
     private boolean restartPending;
     private IBinder restartBinder;
     private IBinder.DeathRecipient restartDeath;
-    private boolean requested, destroyed, busy, stopOnly, terminationUncertain;
+    private boolean requested, destroyed, busy, stopOnly, confirmedStopped;
     private long generation;
     private TextView output;
     private ControlCenterView dashboard;
@@ -98,8 +98,8 @@ public final class MainActivity extends Activity {
         recover.setEnabled(remote != null && !busy && !restartPending);
         restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0);
         RunIntentStore.Value policy = new RunIntentStore(this).read();
-        stop.setEnabled(!busy && !restartPending && (remote != null || requested || policy.run() || terminationUncertain));
-        dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), policy.run());
+        stop.setEnabled(!busy && !restartPending);
+        dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), policy.run(),confirmedStopped);
         if(remote==null)lastSnapshot=null;
     }
     private void recoverInput() {
@@ -118,7 +118,7 @@ public final class MainActivity extends Activity {
     private void bindCore(boolean stopping) {
         if (requested || restartPending) return;
         if (!persist(!stopping)) return;
-        stopOnly=stopping;
+        stopOnly=stopping;confirmedStopped=false;
         requested = true;
         generation++;
         long attempt = generation;
@@ -230,7 +230,7 @@ public final class MainActivity extends Activity {
                     output.setText((pid!=restartingPid?"已确认新 Root 进程":"进程 PID 未变化，重启未确认")+" · "+message);
                     restartingPid=-1;
                 } else if(!passive||snapshot==null)output.setText(message);
-                if(!passive&&visible)android.widget.Toast.makeText(this,output.getText(),android.widget.Toast.LENGTH_SHORT).show();
+                if(!passive&&visible&&(request!=Request.REMOTE||snapshot==null))android.widget.Toast.makeText(this,output.getText(),android.widget.Toast.LENGTH_SHORT).show();
                 renderButtons();
             });
         });
@@ -273,12 +273,11 @@ public final class MainActivity extends Activity {
             clearRestartWait();
             releaseBinding();
             requested=false;remote=null;busy=false;
-            terminationUncertain=false;
             if(restartAfter){
                 restartingPid=oldPid;
                 connect();
             }else{
-                lastPid=-1;lastSnapshot=null;
+                lastPid=-1;lastSnapshot=null;confirmedStopped=true;
                 dashboard.snapshot(null);
                 output.setText("已确认 Root 服务退出，资源清理完成。");
                 renderButtons();
@@ -292,14 +291,13 @@ public final class MainActivity extends Activity {
             output.postDelayed(()->{
                 if(!destroyed&&restartPending&&restartBinder==binder){
                     clearRestartWait();
-                    generation++;releaseBinding();remote=null;requested=false;busy=false;stopOnly=false;terminationUncertain=true;
+                    generation++;releaseBinding();remote=null;requested=false;busy=false;stopOnly=false;
                     output.setText("Root 服务退出未确认，未重新启动；请手动连接检查。");
                     renderButtons();
                 }
             },15000);
         } catch(Exception e) {
             clearRestartWait();
-            terminationUncertain=true;
             output.setText("停止进程请求失败："+e.getClass().getSimpleName());
             renderButtons();
         }

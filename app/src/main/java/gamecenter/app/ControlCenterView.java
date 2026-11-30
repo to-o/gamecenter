@@ -43,7 +43,7 @@ final class ControlCenterView extends LinearLayout {
     private final Map<gamecenter.core.CoreService.RemoteKey,Button> remoteButtons=new LinkedHashMap<>();
     private TextView remoteStatus;
     private Bundle data;
-    private boolean connected, pending, run;
+    private boolean connected, pending, run, confirmedStopped;
     private String selected="overview";
 
     private final LinearLayout quick;
@@ -113,7 +113,7 @@ final class ControlCenterView extends LinearLayout {
         recent=text("暂无记录",13,MUTED,false);recent.setLineSpacing(dp(4),1);rec.addView(recent);
         LinearLayout remotePage=pages.get("remote");
         remoteStatus=text("等待已确认的 HDMI 游戏桌面",compact?12:15,MUTED,false);
-        remotePage.addView(remoteStatus);space(remotePage,4);
+        remotePage.addView(remoteStatus);space(remotePage,compact?1:4);
         LinearLayout devices=pages.get("manage"), dev=panel("设备详情",compact?"":"枚举不代表已绑定或可操作",CYAN);devices.addView(dev);
         dev.addView(text("显示器",compact?14:16,CYAN,true));displays=text("尚未读取",compact?13:15,WHITE,false);displays.setPadding(0,dp(compact?3:8),0,dp(compact?8:16));dev.addView(displays);
         dev.addView(text("游戏手柄",compact?14:16,PURPLE,true));pads=text("尚未读取",compact?13:15,WHITE,false);dev.addView(pads);
@@ -154,7 +154,7 @@ final class ControlCenterView extends LinearLayout {
             LinearLayout line=horizontal();
             for(int index:row){
                 LayoutParams lp=new LayoutParams(0,dp(compact?48:60),1);
-                lp.setMargins(dp(2),dp(1),dp(2),dp(2));
+                lp.setMargins(dp(2),dp(compact?0:1),dp(2),dp(compact?0:2));
                 if(index<0){line.addView(new View(activity),lp);continue;}
                 var key=keys[index];Button b=styledButton(labels[index],CYAN,false);
                 b.setContentDescription(switch(key){case UP->"上";case DOWN->"下";case LEFT->"左";case RIGHT->"右";case OK->"确认";case BACK->"返回";case HOME->"返回游戏桌面";case FOCUS->"恢复电视焦点";});
@@ -253,8 +253,8 @@ final class ControlCenterView extends LinearLayout {
     }
     TextView message(){return message;}
     void initialFocus(){Button b=actions.get("start");if(b!=null)b.requestFocus();}
-    void connection(boolean connected,boolean pending,boolean run){
-        this.connected=connected;this.pending=pending;this.run=run;
+    void connection(boolean connected,boolean pending,boolean run,boolean confirmedStopped){
+        this.connected=connected;this.pending=pending;this.run=run;this.confirmedStopped=confirmedStopped;
         if(!connected)data=null;
         updatePrimary();redraw();
     }
@@ -279,7 +279,7 @@ final class ControlCenterView extends LinearLayout {
         }
         if(mainStart!=null)mainStart.setContentDescription("一键启动或连接 Root 服务");
         if(mainRepair!=null)mainRepair.setContentDescription("一键修复游戏环境");
-        value(serviceValue,pending?"处理中":!connected?"未连接":life.equals("RUNNING")?"运行中":life.equals("STOPPED")?"已停止":life.equals("CLEANUP_REQUIRED")?"待清理":"已连接",pending?CYAN:!connected?MUTED:life.equals("RUNNING")?GREEN:life.equals("CLEANUP_REQUIRED")?AMBER:CYAN);
+        value(serviceValue,pending?"处理中":!connected?(confirmedStopped?"已停止":"未连接"):life.equals("RUNNING")?"运行中":life.equals("STOPPED")?"已停止":life.equals("CLEANUP_REQUIRED")?"待清理":"已连接",pending?CYAN:!connected?MUTED:life.equals("RUNNING")?GREEN:life.equals("CLEANUP_REQUIRED")?AMBER:CYAN);
         serviceSub.setText(data==null?(run?"曾请求运行 · 请手动连接确认":"请点击启动"):"PID "+data.getInt("pid",-1)+"  ·  UID "+data.getInt("rootUid",-1));
         boolean known=data!=null&&data.getBoolean("hdmiKnown",false);
         String hd=get("hdmi","");
