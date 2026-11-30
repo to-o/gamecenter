@@ -68,6 +68,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().setDecorFitsSystemWindows(false);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         dashboard = new ControlCenterView(this);
         connect = dashboard.action("start", "启动", v -> connect());
         refresh = dashboard.action("refresh", "刷新设备状态", v -> query(Request.STATUS));
@@ -248,6 +249,7 @@ public final class MainActivity extends Activity {
                     output.setText((pid!=restartingPid?"进程 PID 已变化，需实机验收完整重启":"进程 PID 未变化，重启未确认")+" · "+message);
                     restartingPid=-1;
                 } else if(!passive||snapshot==null)output.setText(message);
+                if(!passive&&visible)android.widget.Toast.makeText(this,output.getText(),android.widget.Toast.LENGTH_SHORT).show();
                 renderButtons();
             });
         });

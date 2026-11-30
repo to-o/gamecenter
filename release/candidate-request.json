@@ -1,5 +1,5 @@
 {
-  "version": "0.3.1-candidate",
+  "version": "0.3.2-candidate",
   "trial_writes": true,
-  "reason": "Refine cover layout using physical 748x720 screenshot"
+  "reason": "Fit lifecycle controls above cover fold and avoid screen sleep during active management"
 }

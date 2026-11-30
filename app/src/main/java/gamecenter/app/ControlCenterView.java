@@ -85,7 +85,7 @@ final class ControlCenterView extends LinearLayout {
             TextView caption=text("核心服务",13,CYAN,true);
             statusRow.addView(caption,new LayoutParams(0,-2,1));statusRow.addView(serviceValue);
             svc.addView(statusRow);serviceSub.setMaxLines(1);serviceSub.setEllipsize(TextUtils.TruncateAt.END);
-            svc.addView(serviceSub);
+            // Keep the compact home status to a single line; PID and UID are in diagnostics.
         }else{
             svc.addView(serviceValue);serviceSub.setPadding(0,dp(3),0,dp(12));svc.addView(serviceSub);
         }
@@ -105,18 +105,18 @@ final class ControlCenterView extends LinearLayout {
             right.addView(primary);right.addView(controls);
         }
         LinearLayout policy=panel("启动策略","自启需配套 Magisk 模块",PURPLE);
-        policyValue=text("手动启动",22,WHITE,true);policy.addView(policyValue);policySub=text("MANUAL_STOP",13,MUTED,false);policy.addView(policySub);
+        policyValue=text("手动启动",compact?16:22,WHITE,true);policy.addView(policyValue);policySub=text("MANUAL_STOP",13,MUTED,false);policy.addView(policySub);
         if(!compact){right.addView(policy);space(right,12);}
         LinearLayout rec=panel("最近运行日志","本次服务 · 最近 4 条",CYAN);if(!compact)right.addView(rec);
         recent=text("暂无记录",13,MUTED,false);recent.setLineSpacing(dp(4),1);rec.addView(recent);
-        LinearLayout devices=pages.get("devices"), dev=panel("设备详情","枚举不代表已绑定或可操作",CYAN);devices.addView(dev);
-        dev.addView(text("显示器",16,CYAN,true));displays=text("尚未读取",15,WHITE,false);displays.setPadding(0,dp(8),0,dp(16));dev.addView(displays);
-        dev.addView(text("游戏手柄",16,PURPLE,true));pads=text("尚未读取",15,WHITE,false);dev.addView(pads);
+        LinearLayout devices=pages.get("devices"), dev=panel("设备详情",compact?"":"枚举不代表已绑定或可操作",CYAN);devices.addView(dev);
+        dev.addView(text("显示器",compact?14:16,CYAN,true));displays=text("尚未读取",compact?13:15,WHITE,false);displays.setPadding(0,dp(compact?3:8),0,dp(compact?8:16));dev.addView(displays);
+        dev.addView(text("游戏手柄",compact?14:16,PURPLE,true));pads=text("尚未读取",compact?13:15,WHITE,false);dev.addView(pads);
         LinearLayout logPage=pages.get("logs"),diag=panel("系统诊断","最后一次已确认的服务观测",CYAN);logPage.addView(diag);
         detailRows=vertical();diag.addView(detailRows);
-        String[][] labels={{"mode","运行模式"},{"state","核心状态"},{"userUnlocked","用户解锁"},{"route","输入路由"},{"frontend","外屏前台"},{"focus","显示焦点"},{"pending","待执行"},{"home","Home 事件源"},{"owned","本进程绑定"},{"unresolved","待核对记录"},{"error","检测异常"}};
+        String[][] labels={{"process","Root 进程"},{"mode","运行模式"},{"state","核心状态"},{"userUnlocked","用户解锁"},{"route","输入路由"},{"frontend","外屏前台"},{"focus","显示焦点"},{"pending","待执行"},{"home","Home 事件源"},{"owned","本进程绑定"},{"unresolved","待核对记录"},{"error","检测异常"}};
         for(String[] label:labels){
-            LinearLayout row=horizontal();row.setPadding(0,dp(8),0,dp(8));TextView k=text(label[1],14,MUTED,false),v=text("—",14,WHITE,true);
+            LinearLayout row=horizontal();row.setPadding(0,dp(compact?5:8),0,dp(compact?5:8));TextView k=text(label[1],compact?12:14,MUTED,false),v=text("—",compact?12:14,WHITE,true);
             row.addView(k,new LayoutParams(0,-2,1));v.setGravity(Gravity.END);row.addView(v,new LayoutParams(0,-2,1));detailRows.addView(row);fields.put(label[0],v);
             View line=new View(a);line.setBackgroundColor(BORDER);detailRows.addView(line,lp(-1,dp(1)));
         }
@@ -132,8 +132,8 @@ final class ControlCenterView extends LinearLayout {
         LinearLayout about=panel("关于 GameCenter",BuildConfig.VERSION_NAME,CYAN);settings.addView(about);about.addView(text("统一 Root 核心服务 · 默认只读",14,MUTED,false));
         message=text("试验版默认只读；必须明确启用系统操作。",compact?11:13,MUTED,false);
         message.setPadding(dp(6),dp(compact?4:8),dp(6),dp(compact?4:8));
-        if(compact){message.setMaxLines(1);message.setEllipsize(TextUtils.TruncateAt.END);message.setOnClickListener(x->new android.app.AlertDialog.Builder(activity).setTitle("操作反馈").setMessage(message.getText()).setPositiveButton("确定",null).show());message.setContentDescription("操作反馈，点击查看完整信息");}
-        addView(message,lp(-1,-2));
+        if(compact){message.setMaxLines(2);message.setEllipsize(TextUtils.TruncateAt.END);message.setOnClickListener(x->new android.app.AlertDialog.Builder(activity).setTitle("操作反馈").setMessage(message.getText()).setPositiveButton("确定",null).show());message.setContentDescription("操作反馈，点击查看完整信息");}
+        if(compact){content.addView(message,lp(-1,-2));}else addView(message,lp(-1,-2));
         LinearLayout navigation=horizontal();navigation.setPadding(dp(2),dp(2),dp(2),dp(2));navigation.setBackground(gradient(new int[]{PANEL,PANEL},16,BORDER));addView(navigation);
         String[][] items={{"overview","首页"},{"devices","设备"},{"logs","诊断"},{"settings","设置"}};
         for(String[] item:items){Button b=styledButton(item[1],CYAN,true);b.setOnClickListener(v->navigate(item[0]));LayoutParams p=new LayoutParams(0,dp(48),1);p.setMargins(dp(2),0,dp(2),0);navigation.addView(b,p);nav.put(item[0],b);}
@@ -203,7 +203,7 @@ final class ControlCenterView extends LinearLayout {
         }
         if(compact&&key.equals("refresh")){
             // Device page has the explicit refresh control; the home view receives passive updates.
-            pages.get("devices").addView(b,lp(-1,dp(48)));return b;
+            pages.get("devices").addView(b,0,lp(-1,dp(48)));return b;
         }
         if(common){b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);b.setPadding(dp(14),dp(6),dp(12),dp(6));}
         if(key.equals("start")||key.equals("restart")||key.equals("stop")){
@@ -242,6 +242,8 @@ final class ControlCenterView extends LinearLayout {
     }
     private void redraw(){
         String stateNow=get("state","");
+        if(mainStart!=null)mainStart.setContentDescription("一键启动或连接 Root 服务");
+        if(mainRepair!=null)mainRepair.setContentDescription("一键修复游戏环境，"+(trial?"试验写入":"只读模式"));
         value(serviceValue,pending?"处理中":!connected?"未连接":stateNow.isEmpty()?"已连接":friendly(stateNow),pending?CYAN:stateNow.equals("READY")||stateNow.equals("GAMING")?GREEN:stateNow.equals("DEGRADED")?AMBER:connected?CYAN:MUTED);
         serviceSub.setText(data==null?(run?"已保存运行意图 · 状态待确认":"无已验证的服务状态"):"PID "+data.getInt("pid",-1)+"  ·  UID "+data.getInt("rootUid",-1));
         boolean known=data!=null&&data.getBoolean("hdmiKnown",false);
@@ -257,6 +259,7 @@ final class ControlCenterView extends LinearLayout {
         value(policyValue,auto?"开机自启":"手动启动",auto?CYAN:WHITE);
         policySub.setText((auto?"AUTO_":"MANUAL_")+(run?"RUN":"STOP")+(auto?" · 已保存意图":""));
         String state=get("state","—");
+        field("process",data==null?"—":"PID "+data.getInt("pid",-1)+" / UID "+data.getInt("rootUid",-1),WHITE);
         field("mode",data==null?"—":data.getBoolean("readOnly",true)?"只读":"试验写入",data!=null&&!data.getBoolean("readOnly",true)?AMBER:WHITE);
         field("state",state.equals("—")?"—":friendly(state)+" / "+state,state.equals("READY")||state.equals("GAMING")?GREEN:state.equals("DEGRADED")?AMBER:WHITE);
         String unlocked=get("userUnlocked","—");
