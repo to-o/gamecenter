@@ -1,0 +1,3 @@
+# 0.2.6 native control center
+
+Dark navy native Android dashboard, TV side navigation and responsive phone layout, four live summary cards, controls and advanced settings, structured diagnostics, device inventory and log views. Navigation jumps to real sections. Button focus is explicitly styled for DPAD; all actions retain MainActivity's existing guards and confirmations. No new background service or change to root authorization. Disconnected or failed snapshots show unknown rather than pretend readiness. Additional read-only HDMI identity and refresh-rate fields. Build and device acceptance pending.

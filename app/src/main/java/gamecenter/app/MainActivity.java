@@ -28,6 +28,7 @@ public final class MainActivity extends Activity {
     private boolean requested, destroyed, busy;
     private long generation;
     private TextView output;
+    private ControlCenterView dashboard;
     private Button connect, refresh, stop, autostart, repair, restart, trial, recover;
     private enum Request { START, STATUS, REPAIR, RESTART, RECOVER_INPUT }
     private Intent daemonIntent() {
@@ -55,40 +56,22 @@ public final class MainActivity extends Activity {
     }; }
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        int pad = Math.round(24 * getResources().getDisplayMetrics().density);
-        layout.setPadding(pad, pad, pad, pad);
-        TextView title = new TextView(this);
-        title.setText("GameCenter · Root 服务诊断");
-        title.setTextSize(24);
-        layout.addView(title);
-        connect = button(layout, "连接 / 启动 Root 服务", v -> connect());
-        refresh = button(layout, "刷新设备状态", v -> query(Request.STATUS));
-        repair = button(layout, "退出管理界面并重新检查外屏与手柄", v -> repairAfterHandoff());
-        restart = button(layout, "重启 Root 服务进程", v -> stopForRestart(true));
-        stop = button(layout, "停止 Root 服务", v -> stop());
-        autostart = button(layout, "开机自启", v -> toggleAuto());
-        recover = button(layout, "人工恢复遗留手柄绑定", v -> recoverInput());
+        dashboard = new ControlCenterView(this);
+        connect = dashboard.action("start", "连接 / 启动 Root 服务", v -> connect());
+        refresh = dashboard.action("refresh", "刷新设备状态", v -> query(Request.STATUS));
+        repair = dashboard.action("repair", "一键修复外屏与手柄", v -> repairAfterHandoff());
+        restart = dashboard.action("restart", "重启 Root 服务", v -> stopForRestart(true));
+        stop = dashboard.action("stop", "停止 Root 服务", v -> stop());
+        autostart = dashboard.action("auto", "开机自启", v -> toggleAuto());
+        recover = dashboard.action("recover", "恢复遗留手柄绑定", v -> recoverInput());
         recover.setVisibility(BuildConfig.TRIAL_WRITES ? View.VISIBLE : View.GONE);
-        trial = button(layout, "系统操作试验模式", v -> toggleTrial());
+        trial = dashboard.action("trial", "系统操作试验模式", v -> toggleTrial());
         trial.setVisibility(BuildConfig.TRIAL_WRITES ? View.VISIBLE : View.GONE);
-        output = new TextView(this);
-        output.setTextSize(16);
-        output.setTextIsSelectable(true);
-        output.setText(BuildConfig.TRIAL_WRITES ? "试验版默认只读；必须明确启用系统操作。" : "只读验证版。连接需用户授权 Root；不会修改 HDMI 或手柄绑定。");
-        layout.addView(output);
-        scroll.addView(layout);
-        setContentView(scroll);
+        output = dashboard.message();
+        output.setText(BuildConfig.TRIAL_WRITES ? "试验版默认只读；必须明确启用系统操作。" : "只读验证版；不会修改 HDMI 或手柄绑定。");
+        setContentView(dashboard);
         renderButtons();
-    }
-    private Button button(LinearLayout layout, String label, View.OnClickListener listener) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setOnClickListener(listener);
-        layout.addView(b, new LinearLayout.LayoutParams(-1, -2));
-        return b;
+        dashboard.initialFocus();
     }
     private void renderButtons() {
         connect.setEnabled(!requested && !busy && !restartPending);
@@ -103,6 +86,7 @@ public final class MainActivity extends Activity {
         stop.setEnabled(!busy && !restartPending && (remote != null || requested || policy.run()));
         autostart.setText(policy.auto() ? "关闭开机自启" : "启用开机自启");
         autostart.setEnabled(!busy && !restartPending && (policy.auto() || remote != null));
+        dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), policy.auto(), policy.run(), enabled);
     }
     private void recoverInput() {
         if(remote==null||busy||restartPending||!new WritePolicy(this).enabled())return;
@@ -194,6 +178,7 @@ public final class MainActivity extends Activity {
         renderButtons();
         worker.execute(() -> {
             String result;
+            Bundle observed = null;
             int observedPid=-1;
             try {
                 Bundle b = switch(request) {
@@ -203,35 +188,24 @@ public final class MainActivity extends Activity {
                     case RESTART -> service.restartDiagnostics();
                     case RECOVER_INPUT -> service.recoverInputIntent();
                 };
-                observedPid=b.getInt("pid",-1);
-                if (b.containsKey("error")) result = "调用失败：" + b.getString("error");
-                else result = "Root UID: " + b.getInt("rootUid", -1)
-                    + "\nPID: " + b.getInt("pid", -1)
-                    + "\n运行模式: " + (b.getBoolean("readOnly",true)?"只读":"试验写入")
-                    + "\n状态: " + b.getString("state")
-                    + "\n说明: " + b.getString("reason")
-                    + "\n用户解锁: " + b.getString("userUnlocked")
-                    + "\nHDMI: " + b.getString("hdmi", "unknown")
-                    + "\n检测异常: " + b.getString("observationError", "无")
-                    + "\n路由: " + b.getString("route", "unknown")
-                    + "\n前台: " + b.getString("frontend", "unknown")
-                    + "\n焦点: " + b.getString("focus", "unknown")
-                    + "\n待执行: " + b.getString("pending", "NONE")
-                    + "\nHome 事件源: " + (b.getBoolean("homeObserver")?"运行中":"未运行")
-                    + "\n本进程绑定记录: " + b.getInt("ownedRoutes", 0)
-                    + "\n待人工核对记录: " + b.getInt("unresolvedRoutes", -1)
-                    + "\n\n显示器（枚举，不代表已绑定）\n" + b.getString("displays")
-                    + "\n手柄（枚举，不代表可操作）\n" + b.getString("gamepads")
-                    + "\n\n本次服务运行日志（最多80条）\n" + b.getString("logs","");
+                if (b == null || b.containsKey("error")) {
+                    result = "调用失败：" + (b == null ? "无返回数据" : b.getString("error"));
+                } else {
+                    observed=b;
+                    observedPid=b.getInt("pid",-1);
+                    result="状态已读取 · " + b.getString("state","UNKNOWN");
+                }
             } catch (Exception e) { result = "IPC 失败：" + e.getClass().getSimpleName(); }
             String message = result;
+            Bundle snapshot=observed;
             int pid=observedPid;
             runOnUiThread(() -> {
                 if (destroyed || attempt != generation) return;
                 busy = false;
                 lastPid=pid;
+                dashboard.snapshot(snapshot);
                 if(restartingPid>0 && pid>0) {
-                    output.setText((pid!=restartingPid?"进程 PID 已变化，需实机验收完整重启":"进程 PID 未变化，重启未确认")+"\n"+message);
+                    output.setText((pid!=restartingPid?"进程 PID 已变化，需实机验收完整重启":"进程 PID 未变化，重启未确认")+" · "+message);
                     restartingPid=-1;
                 } else output.setText(message);
                 renderButtons();

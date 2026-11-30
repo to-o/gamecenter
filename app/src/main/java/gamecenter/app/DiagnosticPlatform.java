@@ -112,6 +112,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
                 hdmi=new CorePolicy.Display(d.getDisplayId(),target.target().uniqueId(),
                     m.getPhysicalWidth(),m.getPhysicalHeight(),size.x,size.y);
                 b.putString("hdmi",d.getDisplayId()+" / "+size.x+"x"+size.y);
+                b.putFloat("refreshHz",m.getRefreshRate());
             }
             Map<Integer,Pad> before=pads();
             String inputDump=SystemProbe.read(SystemProbe.Query.INPUT);
@@ -155,6 +156,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
             try {b.putInt("unresolvedRoutes",router.unresolvedCount());}
             catch(Exception e){b.putInt("unresolvedRoutes",-1);}
         }
+        b.putBoolean("hdmiKnown",known);
         b.putString("route",route.name());
         b.putString("frontend",front.name());
         b.putString("focus",focusKnown?(focused?"HDMI":"other display"):"unknown");

@@ -1,5 +1,5 @@
 {
-  "version": "0.2.5-candidate",
+  "version": "0.2.6-candidate",
   "trial_writes": true,
-  "reason": "Fix explicitly requested recovery from sole management task"
+  "reason": "Native responsive control center UI"
 }
