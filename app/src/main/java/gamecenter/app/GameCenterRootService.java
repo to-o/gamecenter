@@ -5,6 +5,7 @@ import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Process;
+import android.os.RemoteCallbackList;
 import com.topjohnwu.superuser.ipc.RootService;
 import gamecenter.core.CoreService;
 import java.util.concurrent.TimeUnit;
@@ -14,6 +15,14 @@ public final class GameCenterRootService extends RootService {
     private DiagnosticPlatform platform;
     private HomeObserver home;
     private int allowedUid = -1;
+    private final RemoteCallbackList<IStatusListener> listeners=new RemoteCallbackList<>();
+    // Notifications contain no privileged data. The authorized client reads cached status.
+    private void publishStatus(){
+        int n=listeners.beginBroadcast();
+        try{for(int i=0;i<n;i++){
+            try{listeners.getBroadcastItem(i).onStatusChanged();}catch(android.os.RemoteException ignored){}
+        }}finally{listeners.finishBroadcast();}
+    }
 
     @Override public void onCreate() {
         super.onCreate();
@@ -21,6 +30,7 @@ public final class GameCenterRootService extends RootService {
         allowedUid = getApplicationInfo().uid;
         if (allowedUid < 10000) throw new SecurityException("Invalid client application UID");
         platform = new DiagnosticPlatform(this);
+        platform.setStatusChanged(this::publishStatus);
         core = new CoreService(platform);
         home = new HomeObserver(core::onExternalHome);
         platform.register(core::onObservationChanged,core::onDisplayRemoved);
@@ -60,6 +70,11 @@ public final class GameCenterRootService extends RootService {
     }
     private final IRootControl.Stub api = new IRootControl.Stub() {
         @Override public Bundle getStatus(boolean refresh){return query(CoreService.Command.STATUS,refresh);}
+        @Override public void setStatusListener(IStatusListener listener,boolean enabled){
+            authorize();
+            if(listener==null)return;
+            if(enabled)listeners.register(listener);else listeners.unregister(listener);
+        }
         @Override public Bundle execute(String operation,long expectedGeneration){
             authorize();
             if(operation==null||operation.length()>32)throw new IllegalArgumentException("invalid operation");
@@ -87,6 +102,7 @@ public final class GameCenterRootService extends RootService {
         if (home != null) home.close();
         if (platform != null) platform.close();
         if (core != null) core.close();
+        listeners.kill();
         super.onDestroy();
     }
 }

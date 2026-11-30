@@ -6,4 +6,5 @@ import android.os.Bundle;
 interface IRootControl {
     Bundle execute(String operation, long expectedGeneration);
     Bundle getStatus(boolean refresh);
+    void setStatusListener(IStatusListener listener, boolean enabled);
 }

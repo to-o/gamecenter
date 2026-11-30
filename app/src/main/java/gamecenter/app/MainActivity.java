@@ -34,13 +34,30 @@ public final class MainActivity extends Activity {
     private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean visible, cacheInFlight;
     private Bundle lastSnapshot;
-    private final Runnable refreshTick=new Runnable() {
-        @Override public void run() {
-            if(!visible||destroyed)return;
-            if(remote!=null&&!busy&&!restartPending&&!cacheInFlight)query(Request.CACHED);
-            uiHandler.postDelayed(this,3000);
+    private boolean statusDirty;
+    private final Runnable refreshEvent=()->{
+        if(!visible||destroyed||remote==null)return;
+        if(busy||restartPending||cacheInFlight){statusDirty=true;return;}
+        statusDirty=false;
+        query(Request.CACHED);
+    };
+    private final IStatusListener listener=new IStatusListener.Stub(){
+        @Override public void onStatusChanged(){
+            uiHandler.post(()->requestCached());
         }
     };
+    private void requestCached(){
+        if(!visible||destroyed||remote==null)return;
+        statusDirty=true;
+        if(!uiHandler.hasCallbacks(refreshEvent))uiHandler.postDelayed(refreshEvent,150);
+    }
+    private void listen(IRootControl service,boolean enabled){
+        if(service==null)return;
+        worker.execute(()->{
+            try{service.setStatusListener(listener,enabled);}catch(Exception ignored){}
+            if(enabled)uiHandler.post(()->{if(remote==service)requestCached();});
+        });
+    }
     private Intent daemonIntent() {
         return new Intent(this, GameCenterRootService.class)
             .addCategory(RootService.CATEGORY_DAEMON_MODE);
@@ -52,7 +69,10 @@ public final class MainActivity extends Activity {
             generation++;
             busy = false;
             renderButtons();
-            if(stopOnly){stopOnly=false;stopForRestart(false);}else query(Request.START);
+            if(stopOnly){stopOnly=false;stopForRestart(false);}else {
+                if(visible)listen(remote,true);
+                query(Request.START);
+            }
         }
         @Override public void onServiceDisconnected(ComponentName name) {
             if(destroyed||binding!=this)return;
@@ -61,7 +81,8 @@ public final class MainActivity extends Activity {
             requested = false;
             stopOnly=false;
             generation++;
-            lastSnapshot=null;
+            lastSnapshot=null;statusDirty=false;
+            uiHandler.removeCallbacks(refreshEvent);
             if(!restartPending) output.setText("Root 服务连接已断开；可手动重新连接。");
             renderButtons();
         }
@@ -69,7 +90,6 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().setDecorFitsSystemWindows(false);
-        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         dashboard = new ControlCenterView(this);
         connect = dashboard.action("start", "启动", v -> connect());
         refresh = dashboard.action("refresh", "刷新设备状态", v -> query(Request.STATUS));
@@ -221,7 +241,10 @@ public final class MainActivity extends Activity {
             int pid=observedPid;
             runOnUiThread(() -> {
                 if(passive)cacheInFlight=false;
-                if (destroyed || attempt != generation || (passive&&(!visible||busy))) return;
+                if (destroyed || attempt != generation || (passive&&(!visible||busy))) {
+                    if(!destroyed&&statusDirty)requestCached();
+                    return;
+                }
                 if(!passive)busy = false;
                 if(snapshot!=null||request!=Request.REMOTE){
                     lastPid=pid;lastSnapshot=snapshot==null?null:new Bundle(snapshot);dashboard.snapshot(snapshot);
@@ -232,6 +255,7 @@ public final class MainActivity extends Activity {
                 } else if(!passive||snapshot==null)output.setText(message);
                 if(!passive&&visible&&(request!=Request.REMOTE||snapshot==null))android.widget.Toast.makeText(this,output.getText(),android.widget.Toast.LENGTH_SHORT).show();
                 renderButtons();
+                if(statusDirty)requestCached();
             });
         });
     }
@@ -315,17 +339,20 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();visible=true;
-        uiHandler.removeCallbacks(refreshTick);uiHandler.postDelayed(refreshTick,3000);
+        if(remote!=null)listen(remote,true);
     }
     @Override protected void onPause(){
-        visible=false;uiHandler.removeCallbacks(refreshTick);super.onPause();
+        visible=false;statusDirty=false;uiHandler.removeCallbacks(refreshEvent);
+        if(remote!=null)listen(remote,false);
+        super.onPause();
     }
     @Override public void onDestroy() {
         destroyed = true;visible=false;uiHandler.removeCallbacksAndMessages(null);
         generation++;
         clearRestartWait();
         releaseBinding();
-        worker.shutdownNow();
+        // Let a queued listener unregister finish; callbacks are ignored after destruction.
+        worker.shutdown();
         super.onDestroy();
     }
 }

@@ -1,0 +1,7 @@
+# 0.5.5 low-power candidate
+Baseline SM-F7310 Android 16: skin 41.8 C, battery 40.3 C, thermal status 3, GPU 0% at sampling; GameCenter cover Activity held screen-bright wake lock. Termux also held a long partial wake lock; not modified. Prior 3s UI poll read cache only, not full diagnostics.
+- Remove Activity KEEP_SCREEN_ON; Android normal timeout applies. No force-off/lock, no display power mutation.
+- One authorized AIDL one-way cache invalidation listener. UI subscribes while resumed, coalesces updates, requests cached status on resume or event. Manual refresh is full observation. No timer polling. Cache may show last-observed foreground until a real event/manual refresh; remote actions always revalidate.
+- Display callback hints compare mode ID, logical size, rotation, flags and power state; additions/removals and unknown hints still reconcile. Input callback hints retain gamepad inventory change/known pad callbacks; unrelated device events ignored. Hints never authorize mutation.
+- No physical HDMI and no owned/unresolved routes: inventory only, skip input dumpsys even if pads visible. Real HDMI/gamepad changes, Home and explicit actions remain supported during games. Existing bounded retries unchanged.
+- Unit/static tests added; Android build, signed install, cover sleep without HDMI interruption, controller hotplug during game and comparative temperature/power NOT TESTED at commit time. No thermal override, no extra service or process.

@@ -1,1 +1,1 @@
-{"version":"0.5.4-candidate","reason":"Pre-arm validated Qualcomm external hotplug profile and compare-restore on explicit stop"}
+{"version":"0.5.5-candidate","reason":"Allow cover sleep; event-driven cached status; filter redundant display and input observations"}

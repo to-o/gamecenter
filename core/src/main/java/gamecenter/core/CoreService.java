@@ -14,6 +14,8 @@ public final class CoreService implements AutoCloseable {
     public interface Platform {
         Snapshot observe() throws Exception;
         default boolean runRequested() { return true; }
+        /** Publish cache invalidation only; must not trigger a new observation. */
+        default void statusChanged() {}
         default boolean prepareDisplay(Snapshot expected) throws Exception { return false; }
         default boolean restoreDisplay() throws Exception { return true; }
         default void remote(RemoteKey key,Snapshot expected) throws Exception {throw new UnsupportedOperationException("remote unavailable");}
@@ -341,6 +343,7 @@ public final class CoreService implements AutoCloseable {
         if(status.state()!=state || !status.reason().equals(reason) || status.pending()!=action || status.attempts()!=count)
             log(state+" / "+reason+" / "+action+" / attempt="+count);
         status = new Status(state, reason, s, action, count, generation,active?Lifecycle.RUNNING:state==State.STOPPED?Lifecycle.STOPPED:Lifecycle.CLEANUP_REQUIRED);
+        try{platform.statusChanged();}catch(RuntimeException ignored){}
     }
     @Override public void close() {
         closed = true;

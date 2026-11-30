@@ -28,6 +28,34 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     private volatile Runnable changed;
     private volatile java.util.function.IntConsumer removed;
     private volatile Bundle latest = new Bundle();
+    private volatile Runnable statusChanged;
+    // Handler-thread hints only; never authorize actions from these caches.
+    private final java.util.Map<Integer,DisplayHint> displayHints=new java.util.HashMap<>();
+    private record DisplayHint(int mode,int state,int width,int height,int rotation,int flags) {}
+    private java.util.List<ControllerInventory.Pad> padHints;
+    void setStatusChanged(Runnable listener){statusChanged=listener;}
+    @Override public void statusChanged(){
+        Runnable listener=statusChanged;if(listener!=null)listener.run();
+    }
+    private DisplayHint displayHint(int id){
+        Display d=displays==null?null:displays.getDisplay(id);
+        if(d==null||!d.isValid())return null;
+        android.graphics.Point size=new android.graphics.Point();
+        d.getRealSize(size);
+        return new DisplayHint(d.getMode().getModeId(),d.getState(),size.x,size.y,d.getRotation(),d.getFlags());
+    }
+    private void refreshDisplayHint(int id){
+        try{DisplayHint hint=displayHint(id);if(hint!=null)displayHints.put(id,hint);else displayHints.remove(id);}
+        catch(RuntimeException e){displayHints.remove(id);}
+    }
+    private void inputEvent(int id){
+        try{
+            var next=ControllerInventory.read(inputs);
+            var before=padHints;padHints=next;
+            // A known pad's callback may represent a route change even if its name/id did not change.
+            if(before==null||!before.equals(next)||next.stream().anyMatch(p->p.id()==id))notifyChange();
+        }catch(RuntimeException e){padHints=null;notifyChange();}
+    }
     DiagnosticPlatform(Context context) {
         this.context = context;
         displays = context.getSystemService(DisplayManager.class);
@@ -36,22 +64,36 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     }
     void register(Runnable callback,java.util.function.IntConsumer removal) {
         changed = callback;removed=removal;
-        if(displays!=null) displays.registerDisplayListener(this,handler);
-        if(inputs!=null) inputs.registerInputDeviceListener(this,handler);
+        if(displays!=null){
+            for(Display d:displays.getDisplays())refreshDisplayHint(d.getDisplayId());
+            displays.registerDisplayListener(this,handler);
+        }
+        if(inputs!=null){
+            try{padHints=ControllerInventory.read(inputs);}catch(RuntimeException ignored){}
+            inputs.registerInputDeviceListener(this,handler);
+        }
     }
     private final Runnable dispatch = () -> { Runnable cb=changed; if(cb!=null)cb.run(); };
     private void notifyChange() {
         // Bounded first-event window: sustained storms cannot postpone dispatch forever.
         if(!handler.hasCallbacks(dispatch))handler.postDelayed(dispatch,500);
     }
-    @Override public void onDisplayAdded(int id) { notifyChange(); }
-    @Override public void onDisplayRemoved(int id) {var cb=removed;if(cb!=null)cb.accept(id);notifyChange();}
-    @Override public void onDisplayChanged(int id) { notifyChange(); }
-    @Override public void onInputDeviceAdded(int id) { notifyChange(); }
-    @Override public void onInputDeviceRemoved(int id) { notifyChange(); }
-    @Override public void onInputDeviceChanged(int id) { notifyChange(); }
+    @Override public void onDisplayAdded(int id) {refreshDisplayHint(id);notifyChange();}
+    @Override public void onDisplayRemoved(int id) {displayHints.remove(id);var cb=removed;if(cb!=null)cb.accept(id);notifyChange();}
+    @Override public void onDisplayChanged(int id) {
+        try{
+            DisplayHint next=displayHint(id);
+            DisplayHint before=next==null?displayHints.remove(id):displayHints.put(id,next);
+            // Ignore cosmetic/brightness callbacks with unchanged geometry, mode and power state.
+            // Unknown display or real mode/state changes still reconcile normally.
+            if(next==null||!next.equals(before))notifyChange();
+        }catch(RuntimeException e){displayHints.remove(id);notifyChange();}
+    }
+    @Override public void onInputDeviceAdded(int id) {inputEvent(id);}
+    @Override public void onInputDeviceRemoved(int id) {inputEvent(id);}
+    @Override public void onInputDeviceChanged(int id) {inputEvent(id);}
     @Override public void close() {
-        changed=null;removed=null;
+        changed=null;removed=null;statusChanged=null;
         handler.removeCallbacks(dispatch);
         if(displays!=null)displays.unregisterDisplayListener(this);
         if(inputs!=null)inputs.unregisterInputDeviceListener(this);
@@ -116,13 +158,17 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
                 b.putString("physicalHdmi",m.getPhysicalWidth()+"x"+m.getPhysicalHeight()+" @ "+m.getRefreshRate()+"Hz");
                 b.putBoolean("physical1080p60",hdmi.physical1080p60());
             }
-            // No HDMI and no owned route: skip input dumpsys when public enumeration
-            // confirms no pads. No mutation is authorized from this fast path.
+            // No HDMI and no owned/unresolved route: stable public enumeration suffices.
+            // No mutation is authorized from this fast path.
             try {
                 var before=ControllerInventory.read(inputs);
-                if(hdmi==null&&known&&before.isEmpty()&&router.ownedCount()==0&&router.unresolvedCount()==0
+                if(hdmi==null&&known&&router.ownedCount()==0&&router.unresolvedCount()==0
                     &&before.equals(ControllerInventory.read(inputs))){
-                    route=CorePolicy.Input.NONE;b.putString("gamepads","none visible");
+                    // No physical target or owned route to inspect. Pads are inventory only.
+                    route=before.isEmpty()?CorePolicy.Input.NONE:CorePolicy.Input.UNKNOWN;
+                    StringBuilder pads=new StringBuilder();
+                    for(var pad:before)pads.append(pad.name()).append(" / waiting for HDMI\n");
+                    b.putString("gamepads",before.isEmpty()?"none visible":pads.toString());
                 }else{
                     String inputDump=SystemProbe.read(SystemProbe.Query.INPUT);
                     var obs=SystemObservation.inputs(inputDump);
@@ -182,6 +228,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         b.putString("route",route.name());
         b.putString("frontend",front.name());
         b.putString("focus",focusKnown?(focused?"HDMI":"other display"):"unknown");
+        b.putLong("observedAt",System.currentTimeMillis());
         latest=b;
         return new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,route,focusKnown,focused);
     }

@@ -479,6 +479,28 @@ public final class CoreTests {
         try(CoreService c=new CoreService(hdmiCleanupFailure,80)){
             cmd(c,START);check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED,"failed HDMI restore visible and retryable");
         }
+        AtomicInteger notices=new AtomicInteger(),observes=new AtomicInteger();
+        Fake lowPower=new Fake(snap(null,Frontend.EMPTY,Input.NONE,false)){
+            @Override public Snapshot observe(){observes.incrementAndGet();return super.observe();}
+            @Override public void statusChanged(){notices.incrementAndGet();}
+        };
+        try(CoreService c=new CoreService(lowPower,80)){
+            cmd(c,START);
+            int initial=observes.get(),published=notices.get();
+            for(int i=0;i<10;i++)cmd(c,STATUS);
+            Thread.sleep(200);
+            check(observes.get()==initial&&notices.get()==published,"cached status does not trigger system observation or notice");
+            lowPower.snapshot=snap(new Display(6,"physical-A",1920,1080,1920,1080,60,60),Frontend.GAME,Input.VERIFIED,true);
+            c.onObservationChanged();awaitState(c,State.GAMING,1000);
+            int gameReads=observes.get();
+            Thread.sleep(200);
+            check(observes.get()==gameReads&&notices.get()>published,"stable game has no periodic diagnostic");
+            lowPower.snapshot=snap(new Display(6,"physical-A",1920,1080,1920,1080,60,60),Frontend.GAME,Input.NEEDS_BIND,true);
+            c.onObservationChanged();
+            cmd(c,STATUS);
+            check(lowPower.calls.get()>0,"gamepad event still processed during game");
+            cmd(c,STOP);
+        }
         System.out.println("TOTAL PASS: "+passed);
     }
 }
