@@ -1,5 +1,5 @@
 {
   "version": "0.3.0-candidate",
   "trial_writes": true,
-  "reason": "Cover screen first compact UI and isolated HDMI repair"
+  "reason": "Cover UI final build with responsive cached updates and single widget task"
 }
