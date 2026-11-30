@@ -21,8 +21,8 @@ import java.util.Locale;
 
 /** Native, adaptive control center. No system mutations or IPC in this view. */
 final class ControlCenterView extends LinearLayout {
-    private static final int BG=0xff080f20, PANEL=0xff111e34, BORDER=0xff283e5d,
-        WHITE=0xffedf5ff, MUTED=0xffa4b6ce, CYAN=0xff4bd9f4, PURPLE=0xffb5a0ff,
+    private static final int BG=0xff10151c, PANEL=0xff1b2532, BORDER=0xff304052,
+        WHITE=0xffedf5ff, MUTED=0xffa4b6ce, CYAN=0xff60a5fa, PURPLE=0xffa78bfa,
         GREEN=0xff65e5a2, AMBER=0xffffcb76, RED=0xffff899d;
     private final Activity activity;
     private final boolean wide;
@@ -39,122 +39,76 @@ final class ControlCenterView extends LinearLayout {
     private boolean connected, pending, auto, run, trial;
     private String selected="overview";
 
+    private final LinearLayout quick;
+    private final Map<String,LinearLayout> pages=new LinkedHashMap<>();
     ControlCenterView(Activity a) {
         super(a); activity=a;
         int w=a.getResources().getConfiguration().screenWidthDp;
         wide=w>=1000; dual=w>=700;
-        setOrientation(wide?HORIZONTAL:VERTICAL);
-        setBackground(gradient(new int[]{BG,0xff101c3c,BG},0,0));
-        setPadding(dp(wide?14:10),dp(12),dp(wide?14:10),dp(12));
-        LinearLayout sidebar=vertical();
-        sidebar.setPadding(dp(10),dp(12),dp(10),dp(12));
-        sidebar.setBackground(gradient(new int[]{0xff172748,0xff101a32},18,BORDER));
-        if(wide) {
-            addView(sidebar,new LayoutParams(dp(160),-1));
-            TextView logo=text("◈",36,CYAN,true);
-            logo.setGravity(Gravity.CENTER); sidebar.addView(logo,lp(-1,dp(48)));
-            TextView brand=text("GameCenter",19,WHITE,true);
-            brand.setGravity(Gravity.CENTER); sidebar.addView(brand);
-            TextView label=text("CONTROL CENTER",10,MUTED,true);
-            label.setGravity(Gravity.CENTER);sidebar.addView(label);
-            space(sidebar,24);
-        } else {
-            addView(sidebar,lp(-1,-2));
-            sidebar.setPadding(dp(6),dp(6),dp(6),dp(6));
-        }
-        LinearLayout navigation=wide?vertical():horizontal();
-        sidebar.addView(navigation,lp(-1,-2));
-        String[][] items={{"overview","总览"},{"devices","设备"},{"controls","控制"},{"diagnostics","诊断"},{"logs","日志"},{"settings","设置"}};
-        for(String[] item:items) {
-            Button b=styledButton(item[1],CYAN,true);
-            b.setTag(item[0]);
-            b.setOnClickListener(v->navigate(item[0]));
-            LayoutParams p=wide?lp(-1,dp(48)):new LayoutParams(0,dp(48),1);
-            p.setMargins(dp(2),dp(3),dp(2),dp(3));
-            navigation.addView(b,p);nav.put(item[0],b);
-        }
-        if(wide) {
-            View fill=new View(a);sidebar.addView(fill,new LayoutParams(1,0,1));
-            TextView hint=text("方向键  ·  移动\n确认键  ·  操作\n返回键  ·  退出",12,MUTED,false);
-            hint.setLineSpacing(dp(4),1);sidebar.addView(hint);
-        }
-        scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setClipToPadding(false);
-        scroll.setVerticalScrollBarEnabled(false);
-        LayoutParams sc=wide?new LayoutParams(0,-1,1):new LayoutParams(-1,0,1);
-        if(wide)sc.leftMargin=dp(16);else sc.topMargin=dp(10);
-        addView(scroll,sc);
-        content=vertical();content.setPadding(dp(2),dp(2),dp(2),dp(8));
-        scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
-        LinearLayout header=horizontal(); header.setGravity(Gravity.CENTER_VERTICAL);
+        setOrientation(VERTICAL); setBackgroundColor(BG);
+        setPadding(dp(wide?24:16),dp(16),dp(wide?24:16),dp(12));
+        LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);
+        android.widget.ImageView logo=new android.widget.ImageView(a);
+        logo.setImageResource(gamecenter.app.R.drawable.ic_gamecenter);
+        LayoutParams icon=lp(dp(48),dp(48));icon.rightMargin=dp(12);header.addView(logo,icon);
         LinearLayout title=vertical();
-        title.addView(text("GameCenter 控制中心",wide?26:23,WHITE,true));
-        title.addView(text("游戏中心  /  设备与服务管理",12,MUTED,false));
+        title.addView(text("GameCenter",26,WHITE,true));
+        title.addView(text("游戏中心 · 设备管理",13,MUTED,false));
         header.addView(title,new LayoutParams(0,-2,1));
-        TextView version=text("v"+BuildConfig.VERSION_NAME.replace("-candidate",""),12,CYAN,true);
-        version.setPadding(dp(12),dp(7),dp(12),dp(7));version.setBackground(gradient(new int[]{0xff183c58,0xff152c49},20,0xff33607e));header.addView(version);
-        content.addView(header);anchors.put("overview",header);space(content,14);
-        metrics=vertical();content.addView(metrics);
-        LinearLayout[] cards=new LinearLayout[4];
-        String[] names={"ROOT 服务","外接显示器","手柄设备","启动策略"};
-        String[] icons={"▣","▤","✛","↗"};
-        int[] colors={CYAN,CYAN,PURPLE,PURPLE};
-        TextView[] values=new TextView[4],subs=new TextView[4];
-        for(int i=0;i<4;i++){
-            LinearLayout card=vertical();card.setPadding(dp(13),dp(11),dp(13),dp(11));
-            card.setBackground(gradient(i<2?new int[]{0xff16344a,0xff142439}:new int[]{0xff27264c,0xff1b213c},16,i<2?0xff31556e:0xff4a4277));
-            card.addView(text(icons[i]+"  "+names[i],13,colors[i],true));
-            values[i]=text("未读取",20,WHITE,true);values[i].setMaxLines(2);card.addView(values[i]);
-            subs[i]=text("连接服务后获取",12,MUTED,false);subs[i].setMaxLines(3);card.addView(subs[i]);cards[i]=card;
+        TextView ver=text("v"+BuildConfig.VERSION_NAME.replace("-candidate",""),13,CYAN,true);
+        header.addView(ver);addView(header);space(this,16);
+        scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);
+        addView(scroll,new LayoutParams(-1,0,1));
+        content=vertical();scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
+        for(String key:new String[]{"overview","devices","logs","settings"}){
+            LinearLayout page=vertical();pages.put(key,page);content.addView(page,lp(-1,-2));
         }
-        serviceValue=values[0];serviceSub=subs[0];hdmiValue=values[1];hdmiSub=subs[1];
-        padValue=values[2];padSub=subs[2];policyValue=values[3];policySub=subs[3];
-        if(wide)rowCards(metrics,cards,0,4);else {rowCards(metrics,cards,0,2);rowCards(metrics,cards,2,4);}
-        space(content,8);
-        LinearLayout body=dual?horizontal():vertical();body.setGravity(Gravity.TOP);
-        content.addView(body,lp(-1,-2));
-        LinearLayout left=vertical(),right=vertical();
-        if(dual){body.addView(left,new LayoutParams(0,-2,3));LayoutParams rp=new LayoutParams(0,-2,2);rp.leftMargin=dp(12);body.addView(right,rp);}
-        else {body.addView(left,lp(-1,-2));body.addView(right,lp(-1,-2));}
-        LinearLayout actionCard=panel("快速操作","服务生命周期与外屏恢复",CYAN);
-        left.addView(actionCard);anchors.put("controls",actionCard);
-        controls=vertical();actionCard.addView(controls);
-        space(left,12);
-        LinearLayout settings=panel("启动与高级设置","试验操作需明确授权；不会自动开启",PURPLE);
-        left.addView(settings);anchors.put("settings",settings);
-        options=vertical();settings.addView(options);
-        space(left,12);
-        LinearLayout recentPanel=panel("最近运行日志","仅显示本次服务返回的记录",CYAN);
-        recent=text("暂无记录",12,MUTED,false);recent.setLineSpacing(dp(4),1);
-        recentPanel.addView(recent);left.addView(recentPanel);space(left,12);
-        LinearLayout diag=panel("系统状态","最后一次已确认的服务观测",CYAN);
-        right.addView(diag);anchors.put("diagnostics",diag);
+        LinearLayout overview=pages.get("overview"), body=dual?horizontal():vertical(),left=vertical(),right=vertical();
+        body.setGravity(Gravity.TOP);overview.addView(body);
+        if(dual){body.addView(left,new LayoutParams(0,-2,1));LayoutParams p=new LayoutParams(0,-2,1);p.leftMargin=dp(16);body.addView(right,p);}
+        else {body.addView(left);space(body,12);body.addView(right);}
+        LinearLayout svc=panel("核心服务","ROOT · 统一后台服务",CYAN);left.addView(svc);
+        serviceValue=text("未连接",26,WHITE,true);svc.addView(serviceValue);
+        serviceSub=text("等待连接",13,MUTED,false);serviceSub.setPadding(0,dp(6),0,dp(12));svc.addView(serviceSub);
+        controls=vertical();svc.addView(controls);space(left,12);
+        LinearLayout common=panel("常用功能","启动策略与设备恢复",CYAN);left.addView(common);
+        quick=vertical();common.addView(quick);
+        Button link=styledButton("运行日志与故障诊断  ›",CYAN,false);link.setOnClickListener(v->navigate("logs"));common.addView(link,lp(-1,dp(50)));
+        metrics=vertical();right.addView(metrics);
+        LinearLayout hd=panel("外接显示器","物理 HDMI",CYAN),pad=panel("游戏手柄","USB / 蓝牙",PURPLE);
+        hdmiValue=text("未确认",22,WHITE,true);hd.addView(hdmiValue);hdmiSub=text("等待观测",13,MUTED,false);hd.addView(hdmiSub);
+        padValue=text("未确认",22,WHITE,true);pad.addView(padValue);padSub=text("等待枚举",13,MUTED,false);pad.addView(padSub);
+        rowCards(metrics,new LinearLayout[]{hd,pad},0,2);
+        LinearLayout policy=panel("启动策略","自启需配套 Magisk 模块",PURPLE);right.addView(policy);
+        policyValue=text("手动启动",22,WHITE,true);policy.addView(policyValue);policySub=text("MANUAL_STOP",13,MUTED,false);policy.addView(policySub);space(right,12);
+        LinearLayout rec=panel("最近运行日志","本次服务 · 最近 4 条",CYAN);right.addView(rec);
+        recent=text("暂无记录",13,MUTED,false);recent.setLineSpacing(dp(4),1);rec.addView(recent);
+        LinearLayout devices=pages.get("devices"), dev=panel("设备详情","枚举不代表已绑定或可操作",CYAN);devices.addView(dev);
+        dev.addView(text("显示器",16,CYAN,true));displays=text("尚未读取",15,WHITE,false);displays.setPadding(0,dp(8),0,dp(16));dev.addView(displays);
+        dev.addView(text("游戏手柄",16,PURPLE,true));pads=text("尚未读取",15,WHITE,false);dev.addView(pads);
+        LinearLayout logPage=pages.get("logs"),diag=panel("系统诊断","最后一次已确认的服务观测",CYAN);logPage.addView(diag);
         detailRows=vertical();diag.addView(detailRows);
         String[][] labels={{"mode","运行模式"},{"state","核心状态"},{"userUnlocked","用户解锁"},{"route","输入路由"},{"frontend","外屏前台"},{"focus","显示焦点"},{"pending","待执行"},{"home","Home 事件源"},{"owned","本进程绑定"},{"unresolved","待核对记录"},{"error","检测异常"}};
         for(String[] label:labels){
-            LinearLayout row=horizontal();row.setGravity(Gravity.TOP);row.setPadding(0,dp(7),0,dp(7));
-            TextView k=text(label[1],13,MUTED,false),v=text("—",13,WHITE,true);
-            row.addView(k,new LayoutParams(0,-2,1));v.setGravity(Gravity.END);
-            row.addView(v,new LayoutParams(0,-2,1));detailRows.addView(row);fields.put(label[0],v);
-            View line=new View(a);line.setBackgroundColor(0xff26354d);detailRows.addView(line,lp(-1,dp(1)));
+            LinearLayout row=horizontal();row.setPadding(0,dp(8),0,dp(8));TextView k=text(label[1],14,MUTED,false),v=text("—",14,WHITE,true);
+            row.addView(k,new LayoutParams(0,-2,1));v.setGravity(Gravity.END);row.addView(v,new LayoutParams(0,-2,1));detailRows.addView(row);fields.put(label[0],v);
+            View line=new View(a);line.setBackgroundColor(BORDER);detailRows.addView(line,lp(-1,dp(1)));
         }
-        reason=text("连接服务后显示详细诊断。",12,MUTED,false);reason.setPadding(0,dp(10),0,0);diag.addView(reason);
-        space(right,12);
-        LinearLayout device=panel("设备详情","枚举不代表手柄已绑定或可操作",PURPLE);
-        content.addView(device);anchors.put("devices",device);
-        device.addView(text("显示器",14,CYAN,true));displays=text("尚未读取",14,WHITE,false);displays.setPadding(0,dp(6),0,dp(12));device.addView(displays);
-        device.addView(text("游戏手柄",14,PURPLE,true));pads=text("尚未读取",14,WHITE,false);pads.setPadding(0,dp(6),0,0);device.addView(pads);
-        space(content,12);
-        LinearLayout logPanel=panel("完整运行日志","最多 80 条 · 可选择复制",CYAN);
-        content.addView(logPanel);anchors.put("logs",logPanel);
+        reason=text("连接服务后显示详细诊断。",13,MUTED,false);diag.addView(reason);space(logPage,12);
+        LinearLayout logPanel=panel("完整运行日志","最多 80 条 · 可选择复制",CYAN);logPage.addView(logPanel);
         logs=text("暂无记录",13,WHITE,false);logs.setTypeface(Typeface.MONOSPACE);logs.setTextIsSelectable(true);logs.setLineSpacing(dp(4),1);logPanel.addView(logs);
-        space(content,12);
-        message=text("试验版默认只读；必须明确启用系统操作。",13,CYAN,false);
-        message.setPadding(dp(13),dp(12),dp(13),dp(12));message.setBackground(gradient(new int[]{0xff122f49,0xff12243b},12,0xff31567b));
-        // Keep action feedback on screen while navigating long content.
-        if(wide) { space(sidebar,12); sidebar.addView(message,lp(-1,-2)); }
-        else { addView(message,lp(-1,-2)); }
-        updateNav();
-        redraw();
+        Button copy=styledButton("复制运行日志",CYAN,false);copy.setOnClickListener(v->{
+            String log=get("logs","");if(log.isBlank())return;
+            android.content.ClipboardManager cm=a.getSystemService(android.content.ClipboardManager.class);
+            if(cm!=null){cm.setPrimaryClip(android.content.ClipData.newPlainText("GameCenter",log));android.widget.Toast.makeText(a,"已复制日志",android.widget.Toast.LENGTH_SHORT).show();}
+        });logPanel.addView(copy,lp(-1,dp(50)));
+        LinearLayout settings=pages.get("settings"),adv=panel("高级设置","系统操作需明确授权",PURPLE);settings.addView(adv);options=vertical();adv.addView(options);space(settings,12);
+        LinearLayout about=panel("关于 GameCenter",BuildConfig.VERSION_NAME,CYAN);settings.addView(about);about.addView(text("统一 Root 核心服务 · 默认只读",14,MUTED,false));
+        message=text("试验版默认只读；必须明确启用系统操作。",13,MUTED,false);message.setPadding(dp(12),dp(8),dp(12),dp(8));addView(message,lp(-1,-2));
+        LinearLayout navigation=horizontal();navigation.setPadding(dp(4),dp(4),dp(4),dp(4));navigation.setBackground(gradient(new int[]{PANEL,PANEL},16,BORDER));addView(navigation);
+        String[][] items={{"overview","概览"},{"devices","设备"},{"logs","日志"},{"settings","设置"}};
+        for(String[] item:items){Button b=styledButton(item[1],CYAN,true);b.setOnClickListener(v->navigate(item[0]));LayoutParams p=new LayoutParams(0,dp(50),1);p.setMargins(dp(3),0,dp(3),0);navigation.addView(b,p);nav.put(item[0],b);}
+        navigate("overview");redraw();
     }
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private LayoutParams lp(int w,int h){return new LayoutParams(w,h);}
@@ -170,7 +124,7 @@ final class ControlCenterView extends LinearLayout {
         if(stroke!=0)d.setStroke(dp(1),stroke);return d;
     }
     private GradientDrawable tile(int color,int edge,int width){
-        GradientDrawable d=gradient(new int[]{color,0xff17243d},12,0);d.setStroke(dp(width),edge);return d;
+        GradientDrawable d=gradient(new int[]{color,color},12,0);d.setStroke(dp(width),edge);return d;
     }
     private Button styledButton(String title,int accent,boolean navigation){
         Button b=new Button(activity);b.setText(title);b.setAllCaps(false);b.setTextSize(navigation?14:15);
@@ -183,13 +137,13 @@ final class ControlCenterView extends LinearLayout {
         state.addState(new int[]{android.R.attr.state_focused},tile(0xff205276,accent,3));
         state.addState(new int[]{android.R.attr.state_pressed},tile(0xff284764,accent,2));
         state.addState(new int[]{android.R.attr.state_selected},tile(0xff1a4266,0xff4597bd,2));
-        state.addState(new int[]{},tile(navigation?0xff17233c:0xff23365a,0xff354d73,1));
+        state.addState(new int[]{},tile(navigation?0xff192331:0xff293747,0xff354d73,1));
         b.setBackground(state);
         return b;
     }
     private LinearLayout panel(String title,String subtitle,int color){
         LinearLayout l=vertical();l.setPadding(dp(14),dp(12),dp(14),dp(14));
-        l.setBackground(gradient(new int[]{PANEL,0xff0e192d},16,BORDER));
+        l.setBackground(gradient(new int[]{PANEL,PANEL},16,BORDER));
         l.addView(text(title,19,color,true));TextView sub=text(subtitle,12,MUTED,false);sub.setPadding(0,dp(4),0,dp(10));l.addView(sub);return l;
     }
     private void rowCards(LinearLayout parent,LinearLayout[] cards,int first,int end){
@@ -198,21 +152,26 @@ final class ControlCenterView extends LinearLayout {
         parent.addView(row,lp(-1,-2));
     }
     private void navigate(String key){
-        selected=key;updateNav();View v=anchors.get(key);
-        if(v!=null)scroll.post(()->{android.graphics.Rect r=new android.graphics.Rect();v.getDrawingRect(r);content.offsetDescendantRectToMyCoords(v,r);scroll.smoothScrollTo(0,r.top);});
+        if(!pages.containsKey(key))return;
+        selected=key;
+        for(var e:pages.entrySet())e.getValue().setVisibility(e.getKey().equals(key)?View.VISIBLE:View.GONE);
+        updateNav();scroll.scrollTo(0,0);scroll.post(()->scroll.scrollTo(0,0));
     }
     private void updateNav(){for(var e:nav.entrySet())e.getValue().setSelected(e.getKey().equals(selected));}
     Button action(String key,String label,View.OnClickListener click){
-        boolean advanced=key.equals("auto")||key.equals("trial")||key.equals("recover");
-        LinearLayout container=advanced?options:controls;
-        int color=key.equals("stop")?RED:(advanced||key.equals("restart")?PURPLE:CYAN);
+        boolean advanced=key.equals("trial")||key.equals("recover");
+        boolean common=key.equals("auto")||key.equals("repair");
+        LinearLayout container=advanced?options:common?quick:controls;
+        int color=key.equals("stop")?RED:advanced?PURPLE:CYAN;
         Button b=styledButton(label,color,false);b.setOnClickListener(click);actions.put(key,b);
-        LinearLayout row;
-        int n=container.getChildCount();
-        boolean pair=dual;
-        if(pair&&n>0&&((LinearLayout)container.getChildAt(n-1)).getChildCount()==1)row=(LinearLayout)container.getChildAt(n-1);
-        else {row=horizontal();container.addView(row,lp(-1,-2));}
-        LayoutParams p=new LayoutParams(0,-2,1);p.setMargins(dp(3),dp(4),dp(3),dp(4));row.addView(b,p);
+        if(common){b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);b.setPadding(dp(14),dp(6),dp(12),dp(6));}
+        if(key.equals("start")||key.equals("restart")||key.equals("stop")){
+            LinearLayout row;
+            View first=container.getChildCount()==0?null:container.getChildAt(0);
+            if(first instanceof LinearLayout && "lifecycle".equals(first.getTag()))row=(LinearLayout)first;
+            else{row=horizontal();row.setTag("lifecycle");container.addView(row,0,lp(-1,-2));}
+            LayoutParams p=new LayoutParams(0,dp(56),1);p.setMargins(dp(3),dp(4),dp(3),dp(4));row.addView(b,p);
+        }else{LayoutParams p=lp(-1,dp(50));p.setMargins(0,dp(4),0,dp(4));container.addView(b,p);}
         return b;
     }
     TextView message(){return message;}

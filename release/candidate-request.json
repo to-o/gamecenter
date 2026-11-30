@@ -1,5 +1,5 @@
 {
-  "version": "0.2.6-candidate",
+  "version": "0.2.7-candidate",
   "trial_writes": true,
-  "reason": "Native responsive control center UI"
+  "reason": "Simplify to four native pages"
 }

@@ -57,11 +57,11 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         dashboard = new ControlCenterView(this);
-        connect = dashboard.action("start", "连接 / 启动 Root 服务", v -> connect());
+        connect = dashboard.action("start", "启动", v -> connect());
         refresh = dashboard.action("refresh", "刷新设备状态", v -> query(Request.STATUS));
         repair = dashboard.action("repair", "一键修复外屏与手柄", v -> repairAfterHandoff());
-        restart = dashboard.action("restart", "重启 Root 服务", v -> stopForRestart(true));
-        stop = dashboard.action("stop", "停止 Root 服务", v -> stop());
+        restart = dashboard.action("restart", "重启", v -> stopForRestart(true));
+        stop = dashboard.action("stop", "停止", v -> stop());
         autostart = dashboard.action("auto", "开机自启", v -> toggleAuto());
         recover = dashboard.action("recover", "恢复遗留手柄绑定", v -> recoverInput());
         recover.setVisibility(BuildConfig.TRIAL_WRITES ? View.VISIBLE : View.GONE);
