@@ -1,0 +1,9 @@
+# Boot entry rehearsal, 0.2.3 — 2026-11-30
+
+SM-F7310, unlocked, HDMI 6, Jarn Deck, no physical controller. Read-only core; no system routing writes. Existing independent ADB recovery not available; no reboot/module installation.
+
+- PASS: UI enabled autostart, persisted AUTO_RUN. Staged exact signed service.sh SHA256 26ebc3efd37d14f9a7bf33ec0fe58ecc220d03177f8a2509d5fa1bbaf0bf8728. Deliberate termination of root PID 26851 left it absent with AUTO_RUN intact; no crash restart. Root script started PID 27337, Jarn remained foreground.
+- FAIL: daemon PID did not establish core START. Repeated from both app and daemon absent (24347/27337 terminated) at 02:57:26 UTC; script created app PID 27982 and root PID 28016. At 02:57:53 manual connection was the first core START entry, not the boot request.
+- Root cause confirmed by Android broadcast history (local time): BOOT_START dispatched 10:57:26.896 finished 10:57:34.914 (+8.018s); libsu RECEIVER_BROADCAST enqueued 10:57:27.502 dispatched 10:57:34.915 (+7.413s). Prior reproduction: BOOT_START dispatched 10:55:48.336 finished 10:55:56.417, libsu enqueued 10:55:48.890 dispatched 10:55:56.418. goAsync holds per-process broadcast queue until timeout, so delayed Binder callback is discarded. Foreground service handoff is proposed instead of increasing timeout.
+- PASS: manual stop persisted AUTO_STOP; executing staged script returned immediately and did not create daemon. Restored MANUAL_STOP and Jarn foreground. Trial mode remains disabled; no boot module installed. Independent physical/cold-boot and active routing tests remain outstanding.
+- 0.2.4 candidate changes: non-exported short-lived BootstrapService, foreground notification only while binding and starting core, bounded timeout, no sticky restart, log core START state. Magisk invokes service once. Candidate build and device re-test pending.

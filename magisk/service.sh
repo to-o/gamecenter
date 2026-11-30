@@ -2,7 +2,7 @@
 # One-shot boot entry. No daemon supervision, heartbeat, or automatic crash restart.
 PKG=io.github.to_o.gamecenter
 POLICY=/data/user_de/0/$PKG/files/startup-policy
-COMPONENT=$PKG/gamecenter.app.BootstrapReceiver
+COMPONENT=$PKG/gamecenter.app.BootstrapService
 can_start() { [ "$1" = AUTO_RUN ] && [ "$2" = 1 ] && [ "$3" = RUNNING_UNLOCKED ]; }
 self_test() {
     n=0
@@ -35,8 +35,12 @@ while [ "$i" -lt 120 ]; do
             fi
             if can_start "$policy" 1 "$unlocked"; then
                 # Exactly one request, never retry after failure.
-                timeout 12 am broadcast --user 0 -n "$COMPONENT" -a "$PKG.action.BOOT_START"
-                exit $?
+                result=$(timeout 12 am start-foreground-service --user 0 -n "$COMPONENT" -a "$PKG.action.BOOT_START" 2>&1)
+                rc=$?
+                printf '%s\n' "$result"
+                case "$result" in *Error:*|*Exception*|*"Permission Denial"*) exit 1;; esac
+                # The service records the actual START outcome; this is request delivery only.
+                exit "$rc"
             fi
             exit 0
         fi

@@ -1,8 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <application android:label="GameCenter" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
-        <receiver android:name=".BootstrapReceiver" android:exported="false" />
+        <service android:name=".BootstrapService" android:exported="false"
+            android:foregroundServiceType="shortService" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
