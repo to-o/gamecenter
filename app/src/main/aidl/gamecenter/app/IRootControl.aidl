@@ -1,6 +1,7 @@
 package gamecenter.app;
 
 import android.os.Bundle;
+import gamecenter.app.IStatusListener;
 
 /** Fixed operation names validated by the root host; no arbitrary command execution. */
 interface IRootControl {
