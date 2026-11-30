@@ -1,7 +1,6 @@
 package gamecenter.app;
 
 import android.content.Context;
-import android.graphics.Point;
 import android.hardware.display.DisplayManager;
 import android.hardware.input.InputManager;
 import android.os.Bundle;
@@ -91,10 +90,12 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
             if(known&&target.target()!=null) {
                 Display d=displays.getDisplay(target.target().id());
                 if(d==null||!d.isValid())throw new IllegalStateException("HDMI disappeared");
-                Display.Mode m=d.getMode(); Point size=new Point(); d.getRealSize(size);
+                Display.Mode m=d.getMode();
+                var size=SystemObservation.logicalSize(displayDump,target.target());
+                if(size==null)throw new IllegalStateException("HDMI logical size uncertain");
                 hdmi=new CorePolicy.Display(d.getDisplayId(),target.target().uniqueId(),
-                    m.getPhysicalWidth(),m.getPhysicalHeight(),size.x,size.y);
-                b.putString("hdmi",d.getDisplayId()+" / "+size.x+"x"+size.y);
+                    m.getPhysicalWidth(),m.getPhysicalHeight(),size.width(),size.height());
+                b.putString("hdmi",d.getDisplayId()+" / "+size.width()+"x"+size.height());
                 b.putFloat("refreshHz",m.getRefreshRate());
             }
             // No HDMI and no owned route: skip input dumpsys when public enumeration

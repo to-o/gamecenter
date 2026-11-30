@@ -1,4 +1,4 @@
 {
-  "version": "0.5.1-candidate",
-  "reason": "Physical cover remote layout polish and explicit stop recovery"
+  "version": "0.5.2-candidate",
+  "reason": "Recover stranded Jarn root tasks after HDMI reconnect and verify 1080p logical size"
 }

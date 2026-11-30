@@ -379,6 +379,46 @@ public final class CoreTests {
         check(!CoreService.RemoteKey.BACK.permits(Frontend.GAME)&&CoreService.RemoteKey.HOME.permits(Frontend.GAME),"remote limited to deck and explicit known game home");
         InputRouterTests.run();
         passed+=InputRouterTests.passed;
+        String coverStage="  * Task{abc #276 type=standard A=10313:jr.brian.home.jarnfe.stage U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}\n"
+            +"    * Hist  #0: ActivityRecord{123 u0 jr.brian.home/jr.brian.jarnfe.shell.JarnStageActivity t276}\n";
+        String coverDeck="  * Task{def #277 type=standard A=10313:jr.brian.home.jarnfe.deck U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}\n"
+            +"    * Hist  #0: ActivityRecord{456 u0 jr.brian.home/jr.brian.jarnfe.shell.JarnDeckActivity t277}\n";
+        String hdmiHeader="Display #15 (activities from top to bottom):\n";
+        String coverHeader="Display #1 (activities from top to bottom):\n";
+        String endTasks="  ResumedActivity: ActivityRecord{999 u0 io.github.to_o.gamecenter/gamecenter.app.MainActivity t272}\n\nActivityTaskSupervisor state:\n";
+        String stale=coverHeader+coverStage+coverDeck+hdmiHeader+endTasks;
+        check(SystemObservation.launcherPlan(stale,15,Frontend.EMPTY).equals(new SystemObservation.LauncherPlan(SystemObservation.LauncherOp.MOVE_STAGE,1,276)),"hotplug migrates existing stage rather than relaunching singleTask");
+        String hdmiStage=coverStage.replace("    * Hist","    topResumedActivity=ActivityRecord{123 u0 jr.brian.home/jr.brian.jarnfe.shell.JarnStageActivity t276}\n    * Hist");
+        String partial=coverHeader+coverDeck+hdmiHeader+hdmiStage+endTasks;
+        check(SystemObservation.launcherPlan(partial,15,Frontend.STAGE).equals(new SystemObservation.LauncherPlan(SystemObservation.LauncherOp.MOVE_DECK,1,277)),"next cycle migrates retained deck");
+        check(SystemObservation.launcherPlan(coverHeader+coverDeck+hdmiHeader+endTasks,15,Frontend.EMPTY).op()==SystemObservation.LauncherOp.MOVE_DECK,"deck-only retained task reused");
+        check(SystemObservation.launcherPlan(coverHeader+hdmiHeader+endTasks,15,Frontend.EMPTY).op()==SystemObservation.LauncherOp.START_STAGE,"fresh session starts stage once");
+        check(SystemObservation.launcherPlan(coverHeader+hdmiHeader+hdmiStage+endTasks,15,Frontend.STAGE).op()==SystemObservation.LauncherOp.SWITCH_DECK,"confirmed HDMI stage switches deck");
+        check(SystemObservation.launcherPlan(stale.replace("sz=1","sz=2"),15,Frontend.EMPTY).op()==SystemObservation.LauncherOp.BLOCKED,"mixed task protected");
+        check(SystemObservation.launcherPlan(stale.replace("Display #1 (","Display #14 ("),15,Frontend.EMPTY).op()==SystemObservation.LauncherOp.BLOCKED,"other external display protected");
+        check(SystemObservation.launcherPlan(stale.replace(endTasks,""),15,Frontend.EMPTY).op()==SystemObservation.LauncherOp.BLOCKED,"truncated activity history protected");
+        check(SystemObservation.launcherPlan(coverHeader+coverStage+coverStage+hdmiHeader+endTasks,15,Frontend.EMPTY).op()==SystemObservation.LauncherOp.BLOCKED,"duplicate stage protected");
+        check(SystemObservation.launcherPlan(stale,15,Frontend.GAME).op()==SystemObservation.LauncherOp.BLOCKED,"game foreground never migrates");
+        String display4k=hdmiLine.replace("displayId 11,","displayId 11, real 3840 x 2160,");
+        var target4k=SystemObservation.displays(display4k).target();
+        String override4k=display4k.replace("mBaseDisplayInfo","mOverrideDisplayInfo").replace("3840 x 2160","1920 x 1080");
+        check(target4k!=null&&new SystemObservation.Size(3840,2160).equals(SystemObservation.logicalSize(display4k,target4k)),"logical size uses base without override");
+        check(new SystemObservation.Size(1920,1080).equals(SystemObservation.logicalSize(display4k+"\n"+override4k,target4k)),"4K physical with verified 1080p logical override");
+        check(SystemObservation.logicalSize(display4k+"\n"+override4k+"\n"+override4k,target4k)==null,"ambiguous logical size rejected");
+        Fake migrateThenResize=new Fake(snap(UHD,Frontend.EMPTY,Input.NONE,false)){
+            @Override public void perform(Action action,Snapshot s){
+                int n=calls.incrementAndGet();
+                if(n==1&&action==Action.RESTORE_LAUNCHER)snapshot=snap(UHD,Frontend.STAGE,Input.NONE,false);
+                else if(n==2&&action==Action.RESTORE_LAUNCHER)snapshot=snap(UHD,Frontend.DECK,Input.NONE,true);
+                else if(n==3&&action==Action.APPLY_DISPLAY)snapshot=snap(HD,Frontend.DECK,Input.NONE,true);
+                else throw new AssertionError("unexpected migration/resize action "+action+" at "+n);
+            }
+        };
+        try(CoreService c=new CoreService(migrateThenResize,80)){
+            cmd(c,START);awaitState(c,State.READY,3000);
+            check(migrateThenResize.calls.get()==3,"hotplug stage migration then deck migration then UHD logical resize");
+            cmd(c,STOP);
+        }
         System.out.println("TOTAL PASS: "+passed);
     }
 }

@@ -48,6 +48,83 @@ public final class SystemObservation {
             ? new Displays(true,targets.isEmpty()?null:targets.get(0))
             : new Displays(false,null);
     }
+    /** WindowManager's effective size, not the physical mode or app-context metrics. */
+    public record Size(int width,int height) {}
+    public static Size logicalSize(String dump,Hdmi target) {
+        if(target==null || !new Displays(true,target).equals(displays(dump)))return null;
+        Pattern p=Pattern.compile("m(Base|Override)DisplayInfo=DisplayInfo\\{\"[^\"]*\", displayId (\\d+),.*?\\breal (\\d+) x (\\d+),");
+        Size base=null,override=null;
+        for(String line:dump.split("\\R")){
+            Matcher m=p.matcher(line);
+            if(!m.find()||Integer.parseInt(m.group(2))!=target.id())continue;
+            Size v=new Size(Integer.parseInt(m.group(3)),Integer.parseInt(m.group(4)));
+            if(v.width()<=0||v.height()<=0)return null;
+            if(m.group(1).equals("Base")){if(base!=null)return null;base=v;}
+            else {if(override!=null)return null;override=v;}
+        }
+        return base==null?null:override!=null?override:base;
+    }
+    private static final String STAGE_COMPONENT="jr.brian.home/jr.brian.jarnfe.shell.JarnStageActivity";
+    private static final String DECK_COMPONENT="jr.brian.home/jr.brian.jarnfe.shell.JarnDeckActivity";
+    private static final Pattern ROOT_TASK=Pattern.compile("^  \\* Task\\{\\S+ #(\\d+) .*?\\btype=standard\\b.*?\\bU=0\\b.*?\\bsz=1\\}$");
+    private static final Pattern JARN_HISTORY=Pattern.compile("^\\s*\\* Hist\\s*#0: ActivityRecord\\{[^}]*? u0 (\\S+) t(\\d+)\\}\\s*$");
+    private record JarnTask(int display,int id) {}
+    public enum LauncherOp { START_STAGE, SWITCH_DECK, MOVE_STAGE, MOVE_DECK, BLOCKED }
+    public record LauncherPlan(LauncherOp op,int source,int task) {}
+    private static LauncherPlan launcher(LauncherOp op,JarnTask task){
+        return new LauncherPlan(op,task==null?-1:task.display(),task==null?-1:task.id());
+    }
+    /**
+     * Identify only standalone, user-zero Jarn root tasks in complete per-display activity history.
+     * Never migrate other packages, mixed stacks, duplicated tasks, or another external display.
+     */
+    public static LauncherPlan launcherPlan(String dump,int target,CorePolicy.Frontend expected) {
+        LauncherPlan blocked=launcher(LauncherOp.BLOCKED,null);
+        if(target<=1||frontend(dump,target)!=expected||
+            (expected!=CorePolicy.Frontend.EMPTY&&expected!=CorePolicy.Frontend.STAGE&&expected!=CorePolicy.Frontend.MANAGEMENT_ONLY))
+            return blocked;
+        Set<Integer> seen=new HashSet<>();
+        JarnTask stage=null,deck=null;
+        Integer display=null,root=null;
+        boolean complete=false;
+        for(String line:dump.split("\\R")){
+            if(line.startsWith("ActivityTaskSupervisor state:")){complete=true;break;}
+            Matcher d=TASK_DISPLAY.matcher(line);
+            if(d.matches()){
+                display=Integer.parseInt(d.group(1));root=null;
+                if(!seen.add(display))return blocked;
+                continue;
+            }
+            if(display==null)continue;
+            if(taskSectionEnd(line)){display=null;root=null;continue;}
+            if(line.trim().startsWith("* Task{")){
+                Matcher t=ROOT_TASK.matcher(line);
+                root=t.matches()?Integer.parseInt(t.group(1)):null;
+            }
+            if(!line.contains("* Hist")||!line.contains("jr.brian.home/"))continue;
+            Matcher h=JARN_HISTORY.matcher(line);
+            if(!h.matches())return blocked;
+            String component=h.group(1);
+            if(!STAGE_COMPONENT.equals(component)&&!DECK_COMPONENT.equals(component))continue;
+            int id=Integer.parseInt(h.group(2));
+            if(root==null||root!=id||id<=0)return blocked;
+            JarnTask task=new JarnTask(display,id);
+            if(STAGE_COMPONENT.equals(component)){if(stage!=null)return blocked;stage=task;}
+            else {if(deck!=null)return blocked;deck=task;}
+        }
+        if(!complete||!seen.contains(target)||(stage!=null&&deck!=null&&stage.id()==deck.id()))return blocked;
+        if((stage!=null&&stage.display()>1&&stage.display()!=target)||
+            (deck!=null&&deck.display()>1&&deck.display()!=target))return blocked;
+        if(expected==CorePolicy.Frontend.STAGE){
+            if(stage==null||stage.display()!=target)return blocked;
+            if(deck!=null&&deck.display()!=target)return launcher(LauncherOp.MOVE_DECK,deck);
+            return launcher(LauncherOp.SWITCH_DECK,null);
+        }
+        if((stage!=null&&stage.display()==target)||(deck!=null&&deck.display()==target))return blocked;
+        if(stage!=null)return launcher(LauncherOp.MOVE_STAGE,stage);
+        if(deck!=null)return launcher(LauncherOp.MOVE_DECK,deck);
+        return launcher(LauncherOp.START_STAGE,null);
+    }
     private static final class Builder {
         String name, external, port, uniquePort, desc;
         boolean duplicate;

@@ -256,8 +256,9 @@ public final class CoreService implements AutoCloseable {
         if (s.input() == Input.VERIFIED || s.input() == Input.NONE) hdmi.attempts.remove(Action.BIND_INPUT);
         if (s.focusKnown() && s.externalFocus()) hdmi.attempts.remove(Action.RESTORE_FOCUS);
         Decision d = CorePolicy.evaluate(s, active, hdmi.automaticLauncher, hdmi.manualFocus, hdmi.manualManagement);
-        // An uncertain route blocks input writes, not safe launcher restoration.
-        if(inputBlocked&&d.action()!=Action.RESTORE_LAUNCHER){
+        // Input ownership uncertainty must not prevent independently verified launcher
+        // restoration or the Deck-only logical resolution policy.
+        if(inputBlocked&&d.action()!=Action.RESTORE_LAUNCHER&&d.action()!=Action.APPLY_DISPLAY){
             cancelRetry();set(State.DEGRADED,"input cleanup uncertain; manual recovery required",s,Action.NONE,0);return;
         }
         if (d.action() == Action.NONE) {

@@ -199,3 +199,7 @@ One shared ControllerInventory; cached route observation may skip only redundant
 
 ## 0.5.1 physical cover polish
 All four remote rows retain 48dp targets and compact vertical margins. Successful remote presses do not obscure the controls with toasts; one coalesced readback is queued, never a repeat injection. Explicit Stop remains available even after a prior stop failure cleared the persisted run intent; may bind an inert daemon for cleanup only. UI displays confirmed stopped only after Binder death within the current Activity, not from persisted intent alone.
+
+## 0.5.2 HDMI 会话恢复修订
+
+HDMI 空任务或已确认 Stage 恢复期间，从完整 ActivityTaskManager per-display history 定位用户 0 的单 Activity Jarn 根任务，优先迁移残留 Stage、再迁移 Deck；无残留时才启动 Stage，Stage 已在 HDMI 时才允许 X 切换。拒绝混合、重复、截断、其他外接屏或未知目标，迁移前重新验证物理身份、前台与任务计划，仍使用同一串行队列和有限重试。逻辑尺寸采用 DisplayInfo override/base 读回，物理模式不变；独立确认的 Deck 分辨率操作不因输入清理不确定而阻塞。真实游戏不迁移，不改系统全局设置。

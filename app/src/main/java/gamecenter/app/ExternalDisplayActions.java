@@ -31,12 +31,21 @@ final class ExternalDisplayActions {
                 run("/system/bin/wm","size","1920x1080","-d",d);
             }
             case RESTORE_LAUNCHER -> {
-                if(front==CorePolicy.Frontend.EMPTY || front==CorePolicy.Frontend.MANAGEMENT_ONLY)
-                    run("/system/bin/am","start","-W","--display",d,"--windowingMode","1","-n",STAGE);
-                else if(front==CorePolicy.Frontend.STAGE) {
-                    // Jarn v4.3 Stage X action. Explicit known component only.
-                    run("/system/bin/input","-d",d,"keyevent","99");
-                } else throw new IllegalStateException("foreground protected");
+                var plan=SystemObservation.launcherPlan(SystemProbe.read(SystemProbe.Query.ACTIVITY),id,front);
+                if(plan.op()==SystemObservation.LauncherOp.BLOCKED)
+                    throw new IllegalStateException("Jarn tasks uncertain or protected");
+                // Fresh target and task identity before every individual operation. A new
+                // HDMI session may have inherited singleTask activities on an internal display.
+                if(!before.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
+                    ||!plan.equals(SystemObservation.launcherPlan(SystemProbe.read(SystemProbe.Query.ACTIVITY),id,front)))
+                    throw new IllegalStateException("Jarn task or display changed");
+                switch(plan.op()){
+                    case MOVE_STAGE, MOVE_DECK -> run("/system/bin/am","display","move-stack",
+                        Integer.toString(plan.task()),d);
+                    case START_STAGE -> run("/system/bin/am","start","-W","--display",d,"--windowingMode","1","-n",STAGE);
+                    case SWITCH_DECK -> run("/system/bin/input","-d",d,"keyevent","99");
+                    default -> throw new IllegalStateException("foreground protected");
+                }
             }
             case RESTORE_FOCUS -> {
                 if(front!=CorePolicy.Frontend.DECK)
