@@ -58,13 +58,13 @@ final class ControlCenterView extends LinearLayout {
         LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);
         android.widget.ImageView logo=new android.widget.ImageView(a);
         logo.setImageResource(gamecenter.app.R.drawable.ic_gamecenter);
-        LayoutParams icon=lp(dp(compact?30:48),dp(compact?30:48));icon.rightMargin=dp(compact?7:12);header.addView(logo,icon);
+        LayoutParams icon=lp(dp(compact?24:48),dp(compact?24:48));icon.rightMargin=dp(compact?7:12);header.addView(logo,icon);
         LinearLayout title=vertical();
         title.addView(text("GameCenter",compact?19:26,WHITE,true));
         if(!compact)title.addView(text("游戏中心 · 设备管理",13,MUTED,false));
         header.addView(title,new LayoutParams(0,-2,1));
         TextView ver=text("v"+BuildConfig.VERSION_NAME.replace("-candidate",""),13,CYAN,true);
-        header.addView(ver);addView(header);space(this,compact?6:16);
+        header.addView(ver);addView(header);space(this,compact?4:16);
         scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);
         addView(scroll,new LayoutParams(-1,0,1));
         content=vertical();scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
@@ -75,21 +75,35 @@ final class ControlCenterView extends LinearLayout {
         body.setGravity(Gravity.TOP);overview.addView(body);
         if(dual){body.addView(left,new LayoutParams(0,-2,1));LayoutParams p=new LayoutParams(0,-2,1);p.leftMargin=dp(16);body.addView(right,p);}
         else {body.addView(left);space(body,compact?2:12);body.addView(right);}
-        LinearLayout svc=compact?panel("核心服务","",CYAN):panel("核心服务","ROOT · 统一后台服务",CYAN);left.addView(svc);
-        serviceValue=text("未连接",compact?22:26,WHITE,true);svc.addView(serviceValue);
-        serviceSub=text("等待连接",compact?11:13,MUTED,false);serviceSub.setPadding(0,dp(3),0,dp(compact?5:12));svc.addView(serviceSub);
-        primary=vertical();svc.addView(primary);
-        controls=vertical();if(!compact)svc.addView(controls);space(left,compact?6:12);
+        LinearLayout svc=compact?vertical():panel("核心服务","ROOT · 统一后台服务",CYAN);left.addView(svc);
+        serviceValue=text("未连接",compact?19:26,WHITE,true);
+        serviceSub=text("等待连接",compact?11:13,MUTED,false);
+        if(compact){
+            svc.setPadding(dp(10),dp(5),dp(10),dp(5));
+            svc.setBackground(gradient(new int[]{0xff1a303d,PANEL},14,0xff304a59));
+            LinearLayout statusRow=horizontal();statusRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView caption=text("核心服务",13,CYAN,true);
+            statusRow.addView(caption,new LayoutParams(0,-2,1));statusRow.addView(serviceValue);
+            svc.addView(statusRow);serviceSub.setMaxLines(1);serviceSub.setEllipsize(TextUtils.TruncateAt.END);
+            svc.addView(serviceSub);
+        }else{
+            svc.addView(serviceValue);serviceSub.setPadding(0,dp(3),0,dp(12));svc.addView(serviceSub);
+        }
+        primary=vertical();if(!compact)svc.addView(primary);
+        controls=vertical();if(!compact)svc.addView(controls);if(!compact)space(left,12);
         LinearLayout common=panel("常用功能","启动策略与设备恢复",CYAN);
         quick=vertical();common.addView(quick);
         Button link=styledButton("运行日志与故障诊断  ›",CYAN,false);link.setOnClickListener(x->navigate("logs"));common.addView(link,lp(-1,dp(50)));
         if(!compact)left.addView(common);
         metrics=vertical();right.addView(metrics);
         LinearLayout hd=panel(compact?"HDMI":"外接显示器",compact?"":"物理 HDMI",CYAN),pad=panel("游戏手柄",compact?"":"USB / 蓝牙",PURPLE);
-        hdmiValue=text("未确认",compact?17:22,WHITE,true);hd.addView(hdmiValue);hdmiSub=text("等待观测",compact?11:13,MUTED,false);hd.addView(hdmiSub);
-        padValue=text("未确认",compact?17:22,WHITE,true);pad.addView(padValue);padSub=text("等待枚举",compact?11:13,MUTED,false);pad.addView(padSub);
+        hdmiValue=text("未确认",compact?16:22,WHITE,true);hd.addView(hdmiValue);hdmiSub=text("等待观测",compact?11:13,MUTED,false);hd.addView(hdmiSub);
+        padValue=text("未确认",compact?16:22,WHITE,true);pad.addView(padValue);padSub=text("等待枚举",compact?11:13,MUTED,false);pad.addView(padSub);
+        if(compact){hdmiSub.setMaxLines(1);hdmiSub.setEllipsize(TextUtils.TruncateAt.END);padSub.setMaxLines(1);padSub.setEllipsize(TextUtils.TruncateAt.END);}
         rowCards(metrics,new LinearLayout[]{hd,pad},0,2);
-        if(compact)right.addView(controls);
+        if(compact){
+            right.addView(primary);right.addView(controls);
+        }
         LinearLayout policy=panel("启动策略","自启需配套 Magisk 模块",PURPLE);
         policyValue=text("手动启动",22,WHITE,true);policy.addView(policyValue);policySub=text("MANUAL_STOP",13,MUTED,false);policy.addView(policySub);
         if(!compact){right.addView(policy);space(right,12);}
@@ -158,13 +172,13 @@ final class ControlCenterView extends LinearLayout {
         return b;
     }
     private LinearLayout panel(String title,String subtitle,int color){
-        LinearLayout l=vertical();l.setPadding(dp(compact?10:14),dp(compact?8:12),dp(compact?10:14),dp(compact?8:14));
+        LinearLayout l=vertical();l.setPadding(dp(compact?9:14),dp(compact?5:12),dp(compact?9:14),dp(compact?5:14));
         l.setBackground(gradient(new int[]{PANEL,PANEL},16,BORDER));
-        l.addView(text(title,compact?14:19,color,true));if(!subtitle.isEmpty()){TextView sub=text(subtitle,12,MUTED,false);sub.setPadding(0,dp(4),0,dp(compact?6:10));l.addView(sub);}return l;
+        l.addView(text(title,compact?12:19,color,true));if(!subtitle.isEmpty()){TextView sub=text(subtitle,12,MUTED,false);sub.setPadding(0,dp(4),0,dp(compact?6:10));l.addView(sub);}return l;
     }
     private void rowCards(LinearLayout parent,LinearLayout[] cards,int first,int end){
         LinearLayout row=horizontal();
-        for(int i=first;i<end;i++){LayoutParams p=new LayoutParams(0,-1,1);p.setMargins(0,0,dp(i==end-1?0:10),dp(8));row.addView(cards[i],p);}
+        for(int i=first;i<end;i++){LayoutParams p=new LayoutParams(0,-1,1);p.setMargins(0,0,dp(i==end-1?0:compact?6:10),dp(compact?4:8));row.addView(cards[i],p);}
         parent.addView(row,lp(-1,-2));
     }
     private void navigate(String key){
@@ -197,7 +211,7 @@ final class ControlCenterView extends LinearLayout {
             View first=container.getChildCount()==0?null:container.getChildAt(0);
             if(first instanceof LinearLayout && "lifecycle".equals(first.getTag()))row=(LinearLayout)first;
             else{row=horizontal();row.setTag("lifecycle");container.addView(row,0,lp(-1,-2));}
-            LayoutParams p=new LayoutParams(0,dp(56),1);p.setMargins(dp(3),dp(4),dp(3),dp(4));row.addView(b,p);
+            LayoutParams p=new LayoutParams(0,dp(compact?48:56),1);p.setMargins(dp(compact?2:3),dp(compact?3:4),dp(compact?2:3),dp(compact?1:4));row.addView(b,p);
         }else{LayoutParams p=lp(-1,dp(50));p.setMargins(0,dp(4),0,dp(4));container.addView(b,p);}
         return b;
     }
