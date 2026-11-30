@@ -33,18 +33,19 @@ public final class GameCenterRootService extends RootService {
         authorize();
         long token = Binder.clearCallingIdentity();
         try {
-            if ((command == CoreService.Command.START || command == CoreService.Command.RESTART) && !new StartupPolicy(this).read().run()) {
+            if ((command == CoreService.Command.START || command == CoreService.Command.RESTART) && !new RunIntentStore(this).read().run()) {
                 command = CoreService.Command.STOP;
             }
             if (command == CoreService.Command.STOP || command == CoreService.Command.RECOVER_INPUT) home.close();
             if (command == CoreService.Command.STATUS && refresh) core.onObservationChanged();
             CoreService.Status state = core.submit(command).get(16, TimeUnit.SECONDS);
             if ((command == CoreService.Command.START || command == CoreService.Command.RESTART || command == CoreService.Command.REPAIR || command == CoreService.Command.REPAIR_ENV)
-                && state.lifecycle()==CoreService.Lifecycle.RUNNING && new StartupPolicy(this).read().run()) home.start();
+                && state.lifecycle()==CoreService.Lifecycle.RUNNING && new RunIntentStore(this).read().run()) home.start();
             if(state.lifecycle()!=CoreService.Lifecycle.RUNNING)home.close();
             Bundle b = platform.diagnostics();
             b.putInt("pid",Process.myPid());b.putInt("rootUid",Process.myUid());
             b.putString("lifecycle",state.lifecycle().name());
+            b.putLong("generation",state.generation());
             b.putBoolean("homeObserver",home.running());
             b.putString("state", state.state().name());
             b.putString("reason", state.reason());
@@ -58,14 +59,28 @@ public final class GameCenterRootService extends RootService {
         } finally { Binder.restoreCallingIdentity(token); }
     }
     private final IRootControl.Stub api = new IRootControl.Stub() {
-        @Override public Bundle getDiagnostics() { return query(CoreService.Command.STATUS); }
-        @Override public Bundle startDiagnostics() { return query(CoreService.Command.START); }
-        @Override public Bundle stopDiagnostics() { return query(CoreService.Command.STOP); }
-        @Override public Bundle restartDiagnostics() { return query(CoreService.Command.RESTART); }
-        @Override public Bundle repairDiagnostics() { return query(CoreService.Command.REPAIR); }
-        @Override public Bundle recoverInputIntent() { return query(CoreService.Command.RECOVER_INPUT); }
-        @Override public Bundle getCachedDiagnostics() { return query(CoreService.Command.STATUS,false); }
-        @Override public Bundle repairEnvironment() { return query(CoreService.Command.REPAIR_ENV); }
+        @Override public Bundle getStatus(boolean refresh){return query(CoreService.Command.STATUS,refresh);}
+        @Override public Bundle execute(String operation,long expectedGeneration){
+            authorize();
+            if(operation==null||operation.length()>32)throw new IllegalArgumentException("invalid operation");
+            if(operation.startsWith("REMOTE_")){
+                long token=Binder.clearCallingIdentity();
+                try{
+                    var key=CoreService.RemoteKey.valueOf(operation.substring(7));
+                    core.remote(key,expectedGeneration).get(16,TimeUnit.SECONDS);
+                }catch(Exception ex){Bundle b=new Bundle();b.putString("error","remote rejected or unconfirmed");return b;}
+                finally{Binder.restoreCallingIdentity(token);}
+                return query(CoreService.Command.STATUS,false);
+            }
+            return switch(operation){
+                case "START" -> query(CoreService.Command.START);
+                case "STOP" -> query(CoreService.Command.STOP);
+                case "REPAIR" -> query(CoreService.Command.REPAIR);
+                case "REPAIR_ENV" -> query(CoreService.Command.REPAIR_ENV);
+                case "RECOVER_INPUT" -> query(CoreService.Command.RECOVER_INPUT);
+                default -> throw new IllegalArgumentException("unsupported operation");
+            };
+        }
     };
     @Override public IBinder onBind(Intent intent) { return api; }
     @Override public void onDestroy() {

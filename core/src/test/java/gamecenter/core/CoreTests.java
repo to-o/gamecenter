@@ -357,6 +357,26 @@ public final class CoreTests {
             public void remove(String a){throw new AssertionError();}
         });
         check(emptyRouter.canSkipStaleCleanup(null),"empty owned routes skip redundant cleanup observation");
+        java.util.concurrent.atomic.AtomicInteger remoteCalls=new java.util.concurrent.atomic.AtomicInteger();
+        Fake remotePlatform=new Fake(snap(HD,Frontend.DECK,Input.NONE,false)){
+            @Override public void remote(CoreService.RemoteKey key,Snapshot expected){remoteCalls.incrementAndGet();}
+        };
+        try(CoreService cc=new CoreService(remotePlatform,80)){
+            long gen=cmd(cc,START).generation();
+            cc.remote(CoreService.RemoteKey.RIGHT,gen).get(3,TimeUnit.SECONDS);
+            check(remoteCalls.get()==1,"explicit remote key dispatch");
+            remotePlatform.snapshot=snap(HD,Frontend.OTHER,Input.NONE,false);
+            try{cc.remote(CoreService.RemoteKey.OK,gen).get(3,TimeUnit.SECONDS);throw new AssertionError("other accepted");}
+            catch(ExecutionException expected){check(remoteCalls.get()==1,"remote protects unrelated app");}
+            remotePlatform.snapshot=snap(HD,Frontend.DECK,Input.NONE,false);
+            cc.onDisplayRemoved(HD.id());cmd(cc,STATUS);
+            try{cc.remote(CoreService.RemoteKey.LEFT,gen).get(3,TimeUnit.SECONDS);throw new AssertionError("stale accepted");}
+            catch(ExecutionException expected){check(remoteCalls.get()==1,"remote rejects stale session");}
+            cmd(cc,STOP);
+            try{cc.remote(CoreService.RemoteKey.HOME,gen).get(3,TimeUnit.SECONDS);throw new AssertionError("stopped accepted");}
+            catch(ExecutionException expected){check(remoteCalls.get()==1,"remote rejects stopped service");}
+        }
+        check(!CoreService.RemoteKey.BACK.permits(Frontend.GAME)&&CoreService.RemoteKey.HOME.permits(Frontend.GAME),"remote limited to deck and explicit known game home");
         InputRouterTests.run();
         passed+=InputRouterTests.passed;
         System.out.println("TOTAL PASS: "+passed);

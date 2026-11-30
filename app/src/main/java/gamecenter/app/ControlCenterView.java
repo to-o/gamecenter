@@ -40,6 +40,8 @@ final class ControlCenterView extends LinearLayout {
     private final Map<String,View> anchors=new LinkedHashMap<>();
     private final Map<String,Button> nav=new LinkedHashMap<>();
     private final Map<String,Button> actions=new LinkedHashMap<>();
+    private final Map<gamecenter.core.CoreService.RemoteKey,Button> remoteButtons=new LinkedHashMap<>();
+    private TextView remoteStatus;
     private Bundle data;
     private boolean connected, pending, run;
     private String selected="overview";
@@ -68,7 +70,7 @@ final class ControlCenterView extends LinearLayout {
         scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);
         addView(scroll,new LayoutParams(-1,0,1));
         content=vertical();scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
-        for(String key:new String[]{"overview","devices","logs","settings"}){
+        for(String key:new String[]{"overview","remote","manage"}){
             LinearLayout page=vertical();pages.put(key,page);content.addView(page,lp(-1,-2));
         }
         LinearLayout overview=pages.get("overview"), body=dual?horizontal():vertical(),left=vertical(),right=vertical();
@@ -93,7 +95,7 @@ final class ControlCenterView extends LinearLayout {
         controls=vertical();if(!compact)svc.addView(controls);if(!compact)space(left,12);
         LinearLayout common=panel("常用功能","设备恢复",CYAN);
         quick=vertical();common.addView(quick);
-        Button link=styledButton("运行日志与故障诊断  ›",CYAN,false);link.setOnClickListener(x->navigate("logs"));common.addView(link,lp(-1,dp(50)));
+        Button link=styledButton("运行日志与故障诊断  ›",CYAN,false);link.setOnClickListener(x->navigate("manage"));common.addView(link,lp(-1,dp(50)));
         if(!compact)left.addView(common);
         metrics=vertical();right.addView(metrics);
         LinearLayout hd=panel(compact?"HDMI":"外接显示器",compact?"":"物理 HDMI",CYAN),pad=panel("游戏手柄",compact?"":"USB / 蓝牙",PURPLE);
@@ -109,10 +111,13 @@ final class ControlCenterView extends LinearLayout {
         if(!compact){right.addView(policy);space(right,12);}
         LinearLayout rec=panel("最近运行日志","本次服务 · 最近 4 条",CYAN);if(!compact)right.addView(rec);
         recent=text("暂无记录",13,MUTED,false);recent.setLineSpacing(dp(4),1);rec.addView(recent);
-        LinearLayout devices=pages.get("devices"), dev=panel("设备详情",compact?"":"枚举不代表已绑定或可操作",CYAN);devices.addView(dev);
+        LinearLayout remotePage=pages.get("remote");
+        remoteStatus=text("等待已确认的 HDMI 游戏桌面",compact?12:15,MUTED,false);
+        remotePage.addView(remoteStatus);space(remotePage,4);
+        LinearLayout devices=pages.get("manage"), dev=panel("设备详情",compact?"":"枚举不代表已绑定或可操作",CYAN);devices.addView(dev);
         dev.addView(text("显示器",compact?14:16,CYAN,true));displays=text("尚未读取",compact?13:15,WHITE,false);displays.setPadding(0,dp(compact?3:8),0,dp(compact?8:16));dev.addView(displays);
         dev.addView(text("游戏手柄",compact?14:16,PURPLE,true));pads=text("尚未读取",compact?13:15,WHITE,false);dev.addView(pads);
-        LinearLayout logPage=pages.get("logs"),diag=panel("系统诊断","最后一次已确认的服务观测",CYAN);logPage.addView(diag);
+        LinearLayout logPage=pages.get("manage"),diag=panel("系统诊断","最后一次已确认的服务观测",CYAN);logPage.addView(diag);
         detailRows=vertical();diag.addView(detailRows);
         String[][] labels={{"process","Root 进程"},{"mode","运行模式"},{"lifecycle","核心生命周期"},{"state","业务状态"},{"userUnlocked","用户解锁"},{"route","输入路由"},{"frontend","外屏前台"},{"focus","显示焦点"},{"pending","待执行"},{"home","Home 事件源"},{"owned","本进程绑定"},{"unresolved","待核对记录"},{"error","检测异常"}};
         for(String[] label:labels){
@@ -128,16 +133,36 @@ final class ControlCenterView extends LinearLayout {
             android.content.ClipboardManager cm=a.getSystemService(android.content.ClipboardManager.class);
             if(cm!=null){cm.setPrimaryClip(android.content.ClipData.newPlainText("GameCenter",log));android.widget.Toast.makeText(a,"已复制日志",android.widget.Toast.LENGTH_SHORT).show();}
         });logPanel.addView(copy,lp(-1,dp(50)));
-        LinearLayout settings=pages.get("settings"),adv=panel("故障恢复","仅在绑定异常时人工处理",PURPLE);if(compact){settings.addView(policy);space(settings,8);}settings.addView(adv);options=vertical();adv.addView(options);space(settings,12);
+        LinearLayout settings=pages.get("manage"),adv=panel("故障恢复","仅在绑定异常时人工处理",PURPLE);if(compact){settings.addView(policy);space(settings,8);}settings.addView(adv);options=vertical();adv.addView(options);space(settings,12);
         LinearLayout about=panel("关于 GameCenter",BuildConfig.VERSION_NAME,CYAN);settings.addView(about);about.addView(text("统一 Root 核心服务 · HDMI 自动恢复",14,MUTED,false));
         message=text("启动后自动恢复 HDMI 游戏桌面。",compact?11:13,MUTED,false);
         message.setPadding(dp(6),dp(compact?4:8),dp(6),dp(compact?4:8));
         if(compact){message.setMaxLines(2);message.setEllipsize(TextUtils.TruncateAt.END);message.setOnClickListener(x->new android.app.AlertDialog.Builder(activity).setTitle("操作反馈").setMessage(message.getText()).setPositiveButton("确定",null).show());message.setContentDescription("操作反馈，点击查看完整信息");}
         if(compact){content.addView(message,lp(-1,-2));}else addView(message,lp(-1,-2));
         LinearLayout navigation=horizontal();navigation.setPadding(dp(2),dp(2),dp(2),dp(2));navigation.setBackground(gradient(new int[]{PANEL,PANEL},16,BORDER));addView(navigation);
-        String[][] items={{"overview","首页"},{"devices","设备"},{"logs","诊断"},{"settings","设置"}};
+        String[][] items={{"overview","首页"},{"remote","遥控"},{"manage","管理"}};
         for(String[] item:items){Button b=styledButton(item[1],CYAN,true);b.setOnClickListener(v->navigate(item[0]));LayoutParams p=new LayoutParams(0,dp(48),1);p.setMargins(dp(2),0,dp(2),0);navigation.addView(b,p);nav.put(item[0],b);}
         navigate("overview");redraw();
+    }
+    void remoteActions(java.util.function.Consumer<gamecenter.core.CoreService.RemoteKey> click){
+        var page=pages.get("remote");
+        var keys=gamecenter.core.CoreService.RemoteKey.values();
+        // 3x3 cross, followed by explicit back/home/focus. No repeat on hold.
+        int[][] order={{-1,0,-1},{2,4,3},{-1,1,-1},{5,7,6}};
+        String[] labels={"↑","↓","←","→","OK","返回","焦点","桌面"};
+        for(int[] row:order){
+            LinearLayout line=horizontal();
+            for(int index:row){
+                LayoutParams lp=new LayoutParams(0,dp(compact?48:60),1);
+                lp.setMargins(dp(2),dp(1),dp(2),dp(2));
+                if(index<0){line.addView(new View(activity),lp);continue;}
+                var key=keys[index];Button b=styledButton(labels[index],CYAN,false);
+                b.setContentDescription(switch(key){case UP->"上";case DOWN->"下";case LEFT->"左";case RIGHT->"右";case OK->"确认";case BACK->"返回";case HOME->"返回游戏桌面";case FOCUS->"恢复电视焦点";});
+                b.setOnClickListener(x->click.accept(key));line.addView(b,lp);remoteButtons.put(key,b);
+            }
+            page.addView(line);
+        }
+        redraw();
     }
     void safeInsets(android.graphics.Insets safe){setPadding(horizontalPad+safe.left,topPad+safe.top,horizontalPad+safe.right,bottomPad+safe.bottom);}
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -203,7 +228,7 @@ final class ControlCenterView extends LinearLayout {
         }
         if(compact&&key.equals("refresh")){
             // Device page has the explicit refresh control; the home view receives passive updates.
-            pages.get("devices").addView(b,0,lp(-1,dp(48)));return b;
+            pages.get("manage").addView(b,0,lp(-1,dp(48)));return b;
         }
         if(common){b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);b.setPadding(dp(14),dp(6),dp(12),dp(6));}
         if(key.equals("start")||key.equals("restart")||key.equals("stop")){
@@ -243,13 +268,22 @@ final class ControlCenterView extends LinearLayout {
     private void redraw(){
         String stateNow=get("state","");
         String life=get("lifecycle","");
+        String front=get("frontend","UNKNOWN");
+        boolean remoteReady=connected&&!pending&&life.equals("RUNNING")&&data!=null&&data.getBoolean("hdmiKnown",false)
+            &&!get("hdmi","").isEmpty()&&data.getLong("generation",-1)>=0;
+        if(remoteStatus!=null)remoteStatus.setText(remoteReady?(front.equals("DECK")?"电视游戏桌面 · 定向遥控":"电视前台："+front+" · 仅允许安全操作"):"等待 HDMI 与核心服务");
+        for(var entry:remoteButtons.entrySet()){
+            boolean allowed=false;
+            try{allowed=entry.getKey().permits(gamecenter.core.CorePolicy.Frontend.valueOf(front));}catch(IllegalArgumentException ignored){}
+            entry.getValue().setEnabled(remoteReady&&allowed);
+        }
         if(mainStart!=null)mainStart.setContentDescription("一键启动或连接 Root 服务");
         if(mainRepair!=null)mainRepair.setContentDescription("一键修复游戏环境");
         value(serviceValue,pending?"处理中":!connected?"未连接":life.equals("RUNNING")?"运行中":life.equals("STOPPED")?"已停止":life.equals("CLEANUP_REQUIRED")?"待清理":"已连接",pending?CYAN:!connected?MUTED:life.equals("RUNNING")?GREEN:life.equals("CLEANUP_REQUIRED")?AMBER:CYAN);
         serviceSub.setText(data==null?(run?"曾请求运行 · 请手动连接确认":"请点击启动"):"PID "+data.getInt("pid",-1)+"  ·  UID "+data.getInt("rootUid",-1));
         boolean known=data!=null&&data.getBoolean("hdmiKnown",false);
         String hd=get("hdmi","");
-        value(hdmiValue,!known?"未确认":hd.isEmpty()?"未连接":compact?"已连接":"HDMI 已连接",known&&!hd.isEmpty()?GREEN:MUTED);
+        value(hdmiValue,!known?"未确认":hd.isEmpty()?"未连接":compact?(front.equals("DECK")?"桌面就绪":front.equals("GAME")?"游戏中":"已连接"):"HDMI 已连接",known&&!hd.isEmpty()?GREEN:MUTED);
         float hz=data==null?0:data.getFloat("refreshHz",0);
         String res=hd.contains(" / ")?hd.split(" / ",2)[1]:hd;
         hdmiSub.setText(!known?"等待观测":hd.isEmpty()?"暂无物理外屏":(compact?res:hd)+(hz>0?String.format(Locale.ROOT," · %.0fHz",hz):""));

@@ -25,12 +25,12 @@ public final class MainActivity extends Activity {
     private boolean restartPending;
     private IBinder restartBinder;
     private IBinder.DeathRecipient restartDeath;
-    private boolean requested, destroyed, busy, stopOnly;
+    private boolean requested, destroyed, busy, stopOnly, terminationUncertain;
     private long generation;
     private TextView output;
     private ControlCenterView dashboard;
     private Button connect, refresh, stop, repair, restart, recover;
-    private enum Request { START, STATUS, CACHED, REPAIR, REPAIR_ENV, RESTART, RECOVER_INPUT }
+    private enum Request { START, STATUS, CACHED, REPAIR, REPAIR_ENV, RECOVER_INPUT, REMOTE }
     private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean visible, cacheInFlight;
     private Bundle lastSnapshot;
@@ -77,6 +77,7 @@ public final class MainActivity extends Activity {
         restart = dashboard.action("restart", "重启", v -> stopForRestart(true));
         stop = dashboard.action("stop", "停止", v -> stop());
         recover = dashboard.action("recover", "恢复遗留手柄绑定", v -> recoverInput());
+        dashboard.remoteActions(this::sendRemote);
         output = dashboard.message();
         output.setText("请手动启动或连接核心服务；打开 App 不会启动服务。");
         setContentView(dashboard);
@@ -96,8 +97,8 @@ public final class MainActivity extends Activity {
         repair.setEnabled(remote != null && !busy && !restartPending);
         recover.setEnabled(remote != null && !busy && !restartPending);
         restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0);
-        StartupPolicy.Value policy = new StartupPolicy(this).read();
-        stop.setEnabled(!busy && !restartPending && (remote != null || requested || policy.run()));
+        RunIntentStore.Value policy = new RunIntentStore(this).read();
+        stop.setEnabled(!busy && !restartPending && (remote != null || requested || policy.run() || terminationUncertain));
         dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), policy.run());
         if(remote==null)lastSnapshot=null;
     }
@@ -110,7 +111,7 @@ public final class MainActivity extends Activity {
             }).show();
     }
     private boolean persist(boolean run) {
-        try { new StartupPolicy(this).write(new StartupPolicy.Value(run)); return true; }
+        try { new RunIntentStore(this).write(new RunIntentStore.Value(run)); return true; }
         catch (Exception e) { output.setText("启动策略保存失败，未执行操作。"); return false; }
     }
     private void connect() { bindCore(false); }
@@ -183,8 +184,14 @@ public final class MainActivity extends Activity {
             query(Request.REPAIR);
         },500);
     }
-    private void query(Request request) {
+    private void sendRemote(gamecenter.core.CoreService.RemoteKey key){
+        if(lastSnapshot==null||!visible||busy||restartPending)return;
+        query(Request.REMOTE,key);
+    }
+    private void query(Request request){query(request,null);}
+    private void query(Request request,gamecenter.core.CoreService.RemoteKey key) {
         IRootControl service = remote;
+        long targetGeneration=lastSnapshot==null?-1:lastSnapshot.getLong("generation",-1);
         boolean passive=request==Request.CACHED;
         if (service == null || busy || (passive&&cacheInFlight)) return;
         if(passive)cacheInFlight=true;else busy=true;
@@ -196,20 +203,17 @@ public final class MainActivity extends Activity {
             int observedPid=-1;
             try {
                 Bundle b = switch(request) {
-                    case START -> service.startDiagnostics();
-                    case STATUS -> service.getDiagnostics();
-                    case CACHED -> service.getCachedDiagnostics();
-                    case REPAIR -> service.repairDiagnostics();
-                    case REPAIR_ENV -> service.repairEnvironment();
-                    case RESTART -> service.restartDiagnostics();
-                    case RECOVER_INPUT -> service.recoverInputIntent();
+                    case STATUS -> service.getStatus(true);
+                    case CACHED -> service.getStatus(false);
+                    case REMOTE -> service.execute("REMOTE_"+key.name(),targetGeneration);
+                    default -> service.execute(request.name(),-1);
                 };
                 if (b == null || b.containsKey("error")) {
                     result = "调用失败：" + (b == null ? "无返回数据" : b.getString("error"));
                 } else {
                     observed=b;
                     observedPid=b.getInt("pid",-1);
-                    result="状态已读取 · " + b.getString("state","UNKNOWN");
+                    result=request==Request.REMOTE?"按键已提交":"状态已读取 · " + b.getString("state","UNKNOWN");
                 }
             } catch (Exception e) { result = "IPC 失败：" + e.getClass().getSimpleName(); }
             String message = result;
@@ -219,11 +223,11 @@ public final class MainActivity extends Activity {
                 if(passive)cacheInFlight=false;
                 if (destroyed || attempt != generation || (passive&&(!visible||busy))) return;
                 if(!passive)busy = false;
-                lastPid=pid;
-                lastSnapshot=snapshot==null?null:new Bundle(snapshot);
-                dashboard.snapshot(snapshot);
+                if(snapshot!=null||request!=Request.REMOTE){
+                    lastPid=pid;lastSnapshot=snapshot==null?null:new Bundle(snapshot);dashboard.snapshot(snapshot);
+                }
                 if(restartingPid>0 && pid>0) {
-                    output.setText((pid!=restartingPid?"进程 PID 已变化，需实机验收完整重启":"进程 PID 未变化，重启未确认")+" · "+message);
+                    output.setText((pid!=restartingPid?"已确认新 Root 进程":"进程 PID 未变化，重启未确认")+" · "+message);
                     restartingPid=-1;
                 } else if(!passive||snapshot==null)output.setText(message);
                 if(!passive&&visible)android.widget.Toast.makeText(this,output.getText(),android.widget.Toast.LENGTH_SHORT).show();
@@ -241,7 +245,7 @@ public final class MainActivity extends Activity {
             long attempt = generation;
             worker.execute(() -> {
                 boolean clean = false;
-                try { Bundle b = service.stopDiagnostics(); clean = "STOPPED".equals(b.getString("state")); }
+                try { Bundle b = service.execute("STOP",-1); clean = "STOPPED".equals(b.getString("state")); }
                 catch (Exception ignored) {}
                 boolean confirmed = clean;
                 runOnUiThread(() -> {
@@ -269,6 +273,7 @@ public final class MainActivity extends Activity {
             clearRestartWait();
             releaseBinding();
             requested=false;remote=null;busy=false;
+            terminationUncertain=false;
             if(restartAfter){
                 restartingPid=oldPid;
                 connect();
@@ -287,13 +292,14 @@ public final class MainActivity extends Activity {
             output.postDelayed(()->{
                 if(!destroyed&&restartPending&&restartBinder==binder){
                     clearRestartWait();
-                    generation++;releaseBinding();remote=null;requested=false;busy=false;stopOnly=false;
+                    generation++;releaseBinding();remote=null;requested=false;busy=false;stopOnly=false;terminationUncertain=true;
                     output.setText("Root 服务退出未确认，未重新启动；请手动连接检查。");
                     renderButtons();
                 }
             },15000);
         } catch(Exception e) {
             clearRestartWait();
+            terminationUncertain=true;
             output.setText("停止进程请求失败："+e.getClass().getSimpleName());
             renderButtons();
         }

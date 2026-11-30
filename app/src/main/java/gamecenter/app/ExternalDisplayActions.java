@@ -57,6 +57,25 @@ final class ExternalDisplayActions {
             default -> throw new IllegalArgumentException("unsupported action");
         }
     }
+    static void remote(gamecenter.core.CoreService.RemoteKey key,CorePolicy.Snapshot expected) throws Exception {
+        if(Process.myUid()!=0||!expected.unlocked()||expected.hdmi()==null||!key.permits(expected.frontend()))
+            throw new SecurityException("verified remote target required");
+        if(key==gamecenter.core.CoreService.RemoteKey.HOME){
+            if(expected.frontend()==CorePolicy.Frontend.GAME){returnHome(expected.hdmi().id(),expected);return;}
+            if(expected.frontend()==CorePolicy.Frontend.DECK)return;
+            perform(CorePolicy.Action.RESTORE_LAUNCHER,expected);return;
+        }
+        if(key==gamecenter.core.CoreService.RemoteKey.FOCUS){perform(CorePolicy.Action.RESTORE_FOCUS,expected);return;}
+        int id=expected.hdmi().id();
+        var target=new SystemObservation.Hdmi(id,expected.hdmi().uniqueId());
+        var before=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
+        Integer task=SystemObservation.deckTask(SystemProbe.read(SystemProbe.Query.ACTIVITY),id);
+        if(!before.known()||!target.equals(before.target())||task==null
+            ||!before.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
+            ||!task.equals(SystemObservation.deckTask(SystemProbe.read(SystemProbe.Query.ACTIVITY),id)))
+            throw new IllegalStateException("remote deck changed");
+        run("/system/bin/input","-d",Integer.toString(id),"keyevent",Integer.toString(key.code));
+    }
     static void returnHome(int displayId,CorePolicy.Snapshot expected) throws Exception {
         if(Process.myUid()!=0||!expected.unlocked()||expected.hdmi()==null
             ||expected.hdmi().id()!=displayId||expected.frontend()!=CorePolicy.Frontend.GAME)

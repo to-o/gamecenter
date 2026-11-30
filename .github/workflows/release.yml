@@ -1,4 +1,4 @@
-name: Signed manual candidate
+name: GameCenter signed release
 on:
   push:
     branches: ["develop/core-foundation"]

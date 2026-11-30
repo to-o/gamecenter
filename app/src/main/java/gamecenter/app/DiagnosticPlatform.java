@@ -57,7 +57,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         if(inputs!=null)inputs.unregisterInputDeviceListener(this);
     }
     Bundle diagnostics() { return new Bundle(latest); }
-    @Override public boolean runRequested(){return new StartupPolicy(context).read().run();}
+    @Override public boolean runRequested(){return new RunIntentStore(context).read().run();}
     @Override public CorePolicy.Snapshot observe() {
         Bundle b=new Bundle();lastRouteView=null;
         b.putInt("rootUid",Process.myUid());
@@ -177,20 +177,24 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         return router.ownedCount()==0?CoreService.Cleanup.NONE:CoreService.Cleanup.BLOCKED;
     }
     @Override public CoreService.Cleanup recoverInput() throws Exception {
-        if(router==null||new StartupPolicy(context).read().run())
+        if(router==null||new RunIntentStore(context).read().run())
             return CoreService.Cleanup.BLOCKED;
         var r=router.recoverUnresolvedOne();
         return r==InputRouter.Result.CHANGED?CoreService.Cleanup.CHANGED:
             r==InputRouter.Result.NO_CHANGE?CoreService.Cleanup.NONE:CoreService.Cleanup.BLOCKED;
     }
     @Override public boolean verifiedProgress(CorePolicy.Action action) {return action==CorePolicy.Action.BIND_INPUT&&progress;}
+    @Override public void remote(CoreService.RemoteKey key,CorePolicy.Snapshot expected) throws Exception {
+        if(!new RunIntentStore(context).read().run())throw new SecurityException("manual run required");
+        ExternalDisplayActions.remote(key,expected);
+    }
     @Override public void returnHome(int displayId, CorePolicy.Snapshot expected) throws Exception {
-        if(!new StartupPolicy(context).read().run())throw new SecurityException("manual run required");
+        if(!new RunIntentStore(context).read().run())throw new SecurityException("manual run required");
         ExternalDisplayActions.returnHome(displayId,expected);
     }
     @Override public void perform(CorePolicy.Action action, CorePolicy.Snapshot expected) {
         progress=false;
-        if (!new StartupPolicy(context).read().run() || expected.hdmi() == null) throw new SecurityException("manual run and known HDMI required");
+        if (!new RunIntentStore(context).read().run() || expected.hdmi() == null) throw new SecurityException("manual run and known HDMI required");
         try {
             if (action != CorePolicy.Action.BIND_INPUT) { ExternalDisplayActions.perform(action,expected); return; }
             if(router==null)throw new IllegalStateException("input service unavailable");

@@ -2,13 +2,8 @@ package gamecenter.app;
 
 import android.os.Bundle;
 
+/** Fixed operation names validated by the root host; no arbitrary command execution. */
 interface IRootControl {
-    Bundle getDiagnostics();
-    Bundle startDiagnostics();
-    Bundle stopDiagnostics();
-    Bundle restartDiagnostics();
-    Bundle repairDiagnostics();
-    Bundle recoverInputIntent();
-    Bundle getCachedDiagnostics();
-    Bundle repairEnvironment();
+    Bundle execute(String operation, long expectedGeneration);
+    Bundle getStatus(boolean refresh);
 }

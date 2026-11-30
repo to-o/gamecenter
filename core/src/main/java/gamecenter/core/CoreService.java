@@ -14,6 +14,7 @@ public final class CoreService implements AutoCloseable {
     public interface Platform {
         Snapshot observe() throws Exception;
         default boolean runRequested() { return true; }
+        default void remote(RemoteKey key,Snapshot expected) throws Exception {throw new UnsupportedOperationException("remote unavailable");}
         default boolean verifiedProgress(Action action) { return false; }
         default Cleanup cleanupInput(boolean staleOnly) throws Exception { return Cleanup.NONE; }
         default Cleanup recoverInput() throws Exception {return Cleanup.BLOCKED;}
@@ -24,6 +25,14 @@ public final class CoreService implements AutoCloseable {
          * No game termination, blind input override, or arbitrary command execution.
          */
         void perform(Action action, Snapshot expected) throws Exception;
+    }
+    public enum RemoteKey {
+        UP(19),DOWN(20),LEFT(21),RIGHT(22),OK(23),BACK(4),FOCUS(0),HOME(0);
+        public final int code;
+        RemoteKey(int code){this.code=code;}
+        public boolean permits(Frontend f){
+            return this==HOME?(f==Frontend.DECK||f==Frontend.GAME||f==Frontend.EMPTY||f==Frontend.STAGE):f==Frontend.DECK;
+        }
     }
     public enum Command { START, STOP, RESTART, REPAIR, STATUS, RECOVER_INPUT, REPAIR_ENV }
     public enum Lifecycle { STOPPED, RUNNING, CLEANUP_REQUIRED }
@@ -108,6 +117,31 @@ public final class CoreService implements AutoCloseable {
                 } catch (RuntimeException e) { result.completeExceptionally(e); }
             });
         } catch (RejectedExecutionException e) { result.completeExceptionally(e); }
+        return result;
+    }
+    /** Explicit single-shot input, on the same queue as lifecycle and routing. */
+    public CompletableFuture<Status> remote(RemoteKey key,long expectedGeneration){
+        Objects.requireNonNull(key);
+        var result=new CompletableFuture<Status>();
+        try{queue.execute(()->{
+            try{
+                if(!active||closed||!platform.runRequested()||generation!=expectedGeneration||hdmi.identity==null)
+                    throw new IllegalStateException("remote session expired");
+                Snapshot now=platform.observe();
+                if(!now.systemReady()||!now.unlocked()||!now.dependencyReady()||!now.displayKnown()||now.hdmi()==null
+                    ||!hdmi.identity.equals(now.hdmi().sessionKey())||!key.permits(now.frontend()))
+                    throw new IllegalStateException("remote target not verified");
+                if(!platform.runRequested())throw new IllegalStateException("remote stopped");
+                platform.remote(key,now);
+                log("remote "+key+" submitted");
+                if(key==RemoteKey.HOME&&now.frontend()!=Frontend.DECK){
+                    hdmi.automaticLauncher=true;hdmi.attempts.remove(Action.RESTORE_LAUNCHER);
+                    scheduleRetry();
+                }
+                // Do not inject again on timeout; readback is observation only.
+                result.complete(status);
+            }catch(Exception ex){result.completeExceptionally(ex);}
+        });}catch(RejectedExecutionException ex){result.completeExceptionally(ex);}
         return result;
     }
     /** Coalesces callbacks; never executes a second concurrent controller task. */
@@ -259,7 +293,7 @@ public final class CoreService implements AutoCloseable {
         catch (Exception e) { return Cleanup.BLOCKED; }
     }
     private void set(State state, String reason, Snapshot s, Action action, int count) {
-        if(status.state()!=state || !status.reason().equals(reason) || status.pending()!=action || status.hdmi.attempts()!=count)
+        if(status.state()!=state || !status.reason().equals(reason) || status.pending()!=action || status.attempts()!=count)
             log(state+" / "+reason+" / "+action+" / attempt="+count);
         status = new Status(state, reason, s, action, count, generation,active?Lifecycle.RUNNING:state==State.STOPPED?Lifecycle.STOPPED:Lifecycle.CLEANUP_REQUIRED);
     }

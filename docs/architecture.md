@@ -193,3 +193,6 @@ gamecenter/
 
 ## ADR-007 — 生命周期与热插拔收敛
 核心生命周期独立于 HDMI/手柄业务状态，管理屏焦点不再使已就绪 Deck 降级。显式离线停止可连接已有或空闲 Root daemon 完成清理，但不提交 START；保留运行意图撤销与停止失败可诊断。保留物理 HDMI remove 事件，即使随后复用逻辑 ID；短暂观测不确定最多三次重读。手柄清理不确定时仅允许经校验的 Jarn 恢复，不允许继续输入、分辨率或焦点写入。相同会话内用户可能主动关闭 Jarn，仍不强行周期拉起，手动修复或新 HDMI 会话恢复。无新服务、轮询或开机入口。
+
+## ADR-008 — 0.5.0 convergence
+One shared ControllerInventory; cached route observation may skip only redundant stale cleanup reads, never authorize writes. Idle with no controller and no owned/unresolved route skips input dump; input/activity read failures are isolated from HDMI discovery. Bounded first-event debounce. HdmiSession groups recovery flags and budgets. RunIntentStore retains legacy filename for safe in-place upgrades. IPC is two fixed methods execute/getStatus (all device/log info in snapshot); process restart is client stop/death/start, no logical restart exposed. Remote keys are fixed enum, session-generation checked, executed once on core queue, fresh HDMI and Deck task verified; explicit Home only known game/Stage/empty/Deck, no arbitrary application input. Three pages Home/Remote/Manage. Two CI workflows. No new daemon or watchdog. Physical controllers, UHD and actual hardware acceptance still require evidence.

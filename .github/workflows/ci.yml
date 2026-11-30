@@ -1,8 +1,10 @@
-name: Android host compile
+name: GameCenter CI
 on:
   push:
-    branches: ["develop/core-foundation"]
-    paths: ["app/**", "core/**", "*.gradle", "gradle.properties", ".github/workflows/android-host.yml", ".github/workflows/release-candidate.yml"]
+    branches: ["develop/core-foundation", "main"]
+    paths: ["app/**", "core/**", "tests/**", "*.gradle", "gradle.properties", ".github/workflows/**"]
+  pull_request:
+    paths: ["app/**", "core/**", "tests/**", "*.gradle", ".github/workflows/**"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,6 +27,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
+      - name: Core and lifecycle tests
+        run: |
+          set -euo pipefail
+          mkdir -p build/core-test
+          javac --release 17 -Xlint:all -Werror -d build/core-test $(find core/src/main/java core/src/test/java -name '*.java')
+          java -cp build/core-test gamecenter.core.CoreTests
+          python3 tests/check-manual-lifecycle.py
       - name: Build unsigned candidate
         run: |
           set -euo pipefail
@@ -34,7 +43,6 @@ jobs:
       - name: Verify manual lifecycle and checksums
         run: |
           set -euo pipefail
-          python3 tests/check-manual-lifecycle.py
           (cd dist && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
