@@ -153,6 +153,12 @@ public final class CoreTests {
         check(SystemObservation.frontend(activities,11)==Frontend.DECK,"Jarn Deck observation");
         check(SystemObservation.frontend(activities,0)==Frontend.EMPTY,"empty display section");
         check(SystemObservation.frontend(activities,99)==Frontend.UNKNOWN,"missing display section");
+        String global="  ResumedActivity: ActivityRecord{123 u0 io.github.to_o.gamecenter/gamecenter.app.MainActivity t220}\nActivityTaskSupervisor state:\n  topResumedActivity=ActivityRecord{456 u0 dev.eden.eden_emulator/.MainActivity t217}\n";
+        check(SystemObservation.frontend(activities+global,0)==Frontend.EMPTY,"global resumed activity is not a task on final HDMI");
+        check(SystemObservation.frontend(activities+global,11)==Frontend.DECK,"global task summary cannot contaminate HDMI deck");
+        check(SystemObservation.frontend(activities+"    Task{123 #91 type=standard}\n"+global,0)==Frontend.UNKNOWN,"unresolved local task is not empty");
+        check(SystemObservation.gameTask(activities+global,0)==null,"global game summary cannot authorize Home");
+        check(SystemObservation.deckTask(activities+global,0)==null,"global summary cannot authorize focus");
         check(SystemObservation.frontend(activities.replace("jr.brian.home/jr.brian.jarnfe.shell.JarnDeckActivity","other.game/.Activity"),11)==Frontend.OTHER,"unclassified foreground protected");
         String own=activities.replace("jr.brian.home/jr.brian.jarnfe.shell.JarnDeckActivity","io.github.to_o.gamecenter/gamecenter.app.MainActivity")
             .replace("Display #0", "    * Hist  #0: ActivityRecord{123 u0 io.github.to_o.gamecenter/gamecenter.app.MainActivity t162}\nDisplay #0");

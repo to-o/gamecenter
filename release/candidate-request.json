@@ -1,5 +1,5 @@
 {
-  "version": "0.3.2-candidate",
+  "version": "0.3.3-candidate",
   "trial_writes": true,
-  "reason": "Fit lifecycle controls above cover fold and avoid screen sleep during active management"
+  "reason": "Bound One UI activity sections and report current cover display"
 }

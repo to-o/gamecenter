@@ -271,7 +271,14 @@ final class ControlCenterView extends LinearLayout {
         field("unresolved",data==null||data.getInt("unresolvedRoutes",-1)<0?"未确认":String.valueOf(data.getInt("unresolvedRoutes")),data!=null&&data.getInt("unresolvedRoutes",0)>0?AMBER:WHITE);
         field("error",get("observationError",data==null?"—":"无"),WHITE);
         reason.setText(get("reason","连接服务后显示详细诊断。"));
-        displays.setText(get("displays","尚未读取").trim());
+        String inventory=get("displays","尚未读取").trim();
+        android.view.Display own=activity.getDisplay();
+        if(own!=null&&own.isValid()){
+            android.view.Display.Mode dm=own.getMode();
+            String ownLine="当前控制屏幕 · Display "+own.getDisplayId()+" / "+dm.getPhysicalWidth()+"x"+dm.getPhysicalHeight()+" · "+Math.round(dm.getRefreshRate())+"Hz";
+            inventory=ownLine+"\n"+inventory;
+        }
+        displays.setText(inventory);
         pads.setText(pad.equals("unknown")?"尚未确认":pad.equals("none visible")?"未检测到手柄":pad);
         String log=get("logs","").trim();logs.setText(log.isEmpty()?"暂无记录":log);
         String[] entries=log.split("\\R");StringBuilder b=new StringBuilder();

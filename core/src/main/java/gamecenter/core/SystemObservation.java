@@ -123,6 +123,10 @@ public final class SystemObservation {
         }
         return new Associations(javaState&&end&&!invalid,Map.copyOf(entries));
     }
+    private static boolean taskSectionEnd(String line) {
+        return line.startsWith("  ResumedActivity:") || line.startsWith("ActivityTaskSupervisor state:")
+            || (!line.isBlank() && !Character.isWhitespace(line.charAt(0)));
+    }
     /** Resolve only an unambiguous existing Jarn Deck task on the requested display. */
     public static Integer deckTask(String dump,int target) {
         if(frontend(dump,target)!=CorePolicy.Frontend.DECK)return null;
@@ -132,6 +136,7 @@ public final class SystemObservation {
         for(String line:dump.split("\\R")) {
             Matcher d=TASK_DISPLAY.matcher(line);
             if(d.matches()){inside=Integer.parseInt(d.group(1))==target;continue;}
+            if(inside&&taskSectionEnd(line))inside=false;
             if(!inside)continue;
             Matcher m=p.matcher(line);
             if(m.find()) {
@@ -151,6 +156,7 @@ public final class SystemObservation {
         for(String line:dump.split("\\R")) {
             Matcher d=TASK_DISPLAY.matcher(line);
             if(d.matches()){inside=Integer.parseInt(d.group(1))==target;continue;}
+            if(inside&&taskSectionEnd(line))inside=false;
             if(!inside)continue;
             Matcher m=p.matcher(line);
             if(m.find()) {
@@ -172,8 +178,9 @@ public final class SystemObservation {
         for(String line:dump.split("\\R")) {
             Matcher m=TASK_DISPLAY.matcher(line);
             if(m.matches()) {inside=Integer.parseInt(m.group(1))==target;seen|=inside;continue;}
+            if(inside&&taskSectionEnd(line))inside=false;
             if(!inside)continue;
-            if(line.contains("ActivityRecord{"))hasActivity=true;
+            if(line.contains("ActivityRecord{") || line.contains("Task{"))hasActivity=true;
             if(line.contains("* Hist")) {
                 Matcher h=history.matcher(line);
                 if(!h.find() || !management.equals(h.group(1))) managementOnly=false;
