@@ -2,7 +2,6 @@ package gamecenter.app;
 
 import android.hardware.input.InputManager;
 import android.os.Process;
-import android.view.InputDevice;
 import gamecenter.core.CorePolicy;
 import gamecenter.core.InputRouter;
 import gamecenter.core.SystemObservation;
@@ -13,31 +12,16 @@ import java.lang.reflect.InvocationTargetException;
 final class AndroidInputBackend implements InputRouter.Backend {
     private final InputManager inputs;
     AndroidInputBackend(InputManager inputs) { this.inputs=Objects.requireNonNull(inputs); }
-    private record Pad(int id,String name,String descriptor) {}
-    private List<Pad> pads() {
-        List<Pad> result=new ArrayList<>();
-        for(int id:inputs.getInputDeviceIds()) {
-            InputDevice d=inputs.getInputDevice(id);
-            if(d==null)throw new IllegalStateException("device changed");
-            if(d.isVirtual()||!d.isExternal())continue;
-            if(!d.supportsSource(InputDevice.SOURCE_GAMEPAD)&&!d.supportsSource(InputDevice.SOURCE_JOYSTICK))continue;
-            String desc=d.getDescriptor();
-            if(desc==null||desc.isBlank())throw new IllegalStateException("descriptor missing");
-            result.add(new Pad(id,d.getName(),desc));
-        }
-        result.sort(Comparator.comparingInt(Pad::id));
-        return List.copyOf(result);
-    }
     @Override public InputRouter.View read() throws Exception {
         SystemObservation.Displays before=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
-        List<Pad> devices=pads();
+        List<ControllerInventory.Pad> devices=ControllerInventory.read(inputs);
         String dump=SystemProbe.read(SystemProbe.Query.INPUT);
         var reader=SystemObservation.inputs(dump);
         var global=SystemObservation.associations(dump);
         SystemObservation.Displays after=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
-        boolean known=before.known()&&before.equals(after)&&devices.equals(pads())&&reader.known()&&global.known();
+        boolean known=before.known()&&before.equals(after)&&devices.equals(ControllerInventory.read(inputs))&&reader.known()&&global.known();
         List<InputRouter.Device> observations=new ArrayList<>();
-        for(Pad d:devices) {
+        for(ControllerInventory.Pad d:devices) {
             var row=reader.routes().get(d.id());
             CorePolicy.Input route=CorePolicy.Input.UNKNOWN;
             if(known&&before.target()!=null&&row!=null&&Objects.equals(d.name(),row.name()))

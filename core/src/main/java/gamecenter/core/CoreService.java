@@ -38,14 +38,17 @@ public final class CoreService implements AutoCloseable {
         eventLog.addLast(Instant.now()+" "+line);
     }
     private final AtomicBoolean changeQueued = new AtomicBoolean();
-    private final EnumMap<Action, Integer> attempts = new EnumMap<>(Action.class);
+    private static final class HdmiSession {
+        final EnumMap<Action,Integer> attempts=new EnumMap<>(Action.class);
+        ScheduledFuture<?> retry;
+        boolean automaticLauncher,manualFocus,manualManagement;
+        String identity;
+        int uncertainReads,failedReads,display=-1;
+    }
+    private final HdmiSession hdmi=new HdmiSession();
     private final long retryMillis;
-    private ScheduledFuture<?> retry;
     private volatile boolean closed;
-    private boolean active, automaticLauncher, manualFocus, manualManagement;
-    private String session;
-    private int uncertainReads, failedReads;
-    private int sessionDisplay=-1;
+    private boolean active;
     private volatile long generation;
     private Status status = new Status(State.STOPPED, "not started", null, Action.NONE, 0, 0, Lifecycle.STOPPED);
 
@@ -76,15 +79,15 @@ public final class CoreService implements AutoCloseable {
                         }
                         case REPAIR -> {
                             if (active) {
-                                cancelRetry(); attempts.clear(); uncertainReads=0;failedReads=0;
-                                automaticLauncher = true; manualFocus = true; manualManagement = true;
+                                cancelRetry(); hdmi.attempts.clear(); hdmi.uncertainReads=0;hdmi.failedReads=0;
+                                hdmi.automaticLauncher = true; hdmi.manualFocus = true; hdmi.manualManagement = true;
                                 reconcile();
                             }
                         }
                         case REPAIR_ENV -> {
                             if(active){
-                                cancelRetry();attempts.clear();uncertainReads=0;failedReads=0;
-                                automaticLauncher=true;manualFocus=false;manualManagement=false;
+                                cancelRetry();hdmi.attempts.clear();hdmi.uncertainReads=0;hdmi.failedReads=0;
+                                hdmi.automaticLauncher=true;hdmi.manualFocus=false;hdmi.manualManagement=false;
                                 reconcile();
                             }
                         }
@@ -121,7 +124,7 @@ public final class CoreService implements AutoCloseable {
     public void onDisplayRemoved(int id) {
         if(closed||id<=0)return;
         try {queue.execute(()->{
-            if(active&&id==sessionDisplay){
+            if(active&&id==hdmi.display){
                 reset();
                 log("HDMI session removed");
             }
@@ -147,24 +150,24 @@ public final class CoreService implements AutoCloseable {
                     if(!s.systemReady()||!s.unlocked()||!s.dependencyReady()||!s.displayKnown()
                         ||s.hdmi()==null||s.hdmi().id()!=displayId||s.frontend()!=Frontend.GAME||s.input()!=Input.VERIFIED)return;
                     platform.returnHome(displayId,s);
-                    automaticLauncher=true;
-                    attempts.remove(Action.RESTORE_LAUNCHER);
+                    hdmi.automaticLauncher=true;
+                    hdmi.attempts.remove(Action.RESTORE_LAUNCHER);
                     scheduleRetry();
                 }catch(Exception e){set(State.DEGRADED,"Home compensation not verified",null,Action.NONE,0);}
             },350,TimeUnit.MILLISECONDS);
         } catch(RejectedExecutionException e){homeQueued.set(false);}
     }
     private void reset() {
-        cancelRetry(); attempts.clear(); session = null; sessionDisplay=-1; uncertainReads=0;failedReads=0;
-        automaticLauncher = false; manualFocus = false; manualManagement = false; generation++;
+        cancelRetry(); hdmi.attempts.clear(); hdmi.identity = null; hdmi.display=-1; hdmi.uncertainReads=0;hdmi.failedReads=0;
+        hdmi.automaticLauncher = false; hdmi.manualFocus = false; hdmi.manualManagement = false; generation++;
     }
     private void cancelRetry() {
-        if (retry != null) { retry.cancel(false); retry = null; }
+        if (hdmi.retry != null) { hdmi.retry.cancel(false); hdmi.retry = null; }
     }
     private void scheduleRetry() {
-        if (retry != null && !retry.isDone()) return;
-        retry = queue.schedule(() -> {
-            retry = null;
+        if (hdmi.retry != null && !hdmi.retry.isDone()) return;
+        hdmi.retry = queue.schedule(() -> {
+            hdmi.retry = null;
             if (active) reconcile();
         }, retryMillis, TimeUnit.MILLISECONDS);
     }
@@ -179,7 +182,7 @@ public final class CoreService implements AutoCloseable {
         if(!s.displayKnown()&&s.systemReady()&&s.unlocked()&&s.dependencyReady()){
             retryObservation("HDMI discovery uncertain",s);return;
         }
-        if(s.displayKnown())failedReads=0;
+        if(s.displayKnown())hdmi.failedReads=0;
         boolean inputBlocked=false;
         if (s.displayKnown() && s.systemReady() && s.unlocked() && s.dependencyReady()) {
             Cleanup cleanup = cleanup(true);
@@ -193,31 +196,31 @@ public final class CoreService implements AutoCloseable {
         }
         if (s.displayKnown()) {
             String current = s.hdmi() == null ? null : s.hdmi().sessionKey();
-            if (!Objects.equals(session, current)) {
-                cancelRetry(); attempts.clear();
-                session = current; sessionDisplay=s.hdmi()==null?-1:s.hdmi().id(); generation++; uncertainReads=0;
-                automaticLauncher = current != null; manualFocus = false; manualManagement = false;
+            if (!Objects.equals(hdmi.identity, current)) {
+                cancelRetry(); hdmi.attempts.clear();
+                hdmi.identity = current; hdmi.display=s.hdmi()==null?-1:s.hdmi().id(); generation++; hdmi.uncertainReads=0;
+                hdmi.automaticLauncher = current != null; hdmi.manualFocus = false; hdmi.manualManagement = false;
             }
         }
         // Hotplug may arrive before the activity section settles. Never act on UNKNOWN.
         if(s.systemReady()&&s.unlocked()&&s.dependencyReady()&&s.displayKnown()&&s.hdmi()!=null
-            &&automaticLauncher&&s.frontend()==Frontend.UNKNOWN&&uncertainReads<3){
-            if(retry==null||retry.isDone()){uncertainReads++;scheduleRetry();}
-            set(State.RECOVERING,"waiting for HDMI task observation",s,Action.NONE,uncertainReads);
+            &&hdmi.automaticLauncher&&s.frontend()==Frontend.UNKNOWN&&hdmi.uncertainReads<3){
+            if(hdmi.retry==null||hdmi.retry.isDone()){hdmi.uncertainReads++;scheduleRetry();}
+            set(State.RECOVERING,"waiting for HDMI task observation",s,Action.NONE,hdmi.uncertainReads);
             return;
         }
-        if(s.frontend()!=Frontend.UNKNOWN)uncertainReads=0;
+        if(s.frontend()!=Frontend.UNKNOWN)hdmi.uncertainReads=0;
         if (s.frontend() == Frontend.DECK || s.frontend() == Frontend.GAME ||
             s.frontend() == Frontend.OTHER ||
-            (s.frontend()==Frontend.MANAGEMENT_ONLY && !manualManagement)) automaticLauncher = false;
-        if (s.frontend()!=Frontend.MANAGEMENT_ONLY) manualManagement=false;
-        if (s.focusKnown() && s.externalFocus()) manualFocus = false;
+            (s.frontend()==Frontend.MANAGEMENT_ONLY && !hdmi.manualManagement)) hdmi.automaticLauncher = false;
+        if (s.frontend()!=Frontend.MANAGEMENT_ONLY) hdmi.manualManagement=false;
+        if (s.focusKnown() && s.externalFocus()) hdmi.manualFocus = false;
         // Clear an action's retry budget only after affirmative observation of success.
-        if (s.hdmi() != null && s.hdmi().displayReady()) attempts.remove(Action.APPLY_DISPLAY);
-        if (s.frontend() == Frontend.DECK) attempts.remove(Action.RESTORE_LAUNCHER);
-        if (s.input() == Input.VERIFIED || s.input() == Input.NONE) attempts.remove(Action.BIND_INPUT);
-        if (s.focusKnown() && s.externalFocus()) attempts.remove(Action.RESTORE_FOCUS);
-        Decision d = CorePolicy.evaluate(s, active, automaticLauncher, manualFocus, manualManagement);
+        if (s.hdmi() != null && s.hdmi().displayReady()) hdmi.attempts.remove(Action.APPLY_DISPLAY);
+        if (s.frontend() == Frontend.DECK) hdmi.attempts.remove(Action.RESTORE_LAUNCHER);
+        if (s.input() == Input.VERIFIED || s.input() == Input.NONE) hdmi.attempts.remove(Action.BIND_INPUT);
+        if (s.focusKnown() && s.externalFocus()) hdmi.attempts.remove(Action.RESTORE_FOCUS);
+        Decision d = CorePolicy.evaluate(s, active, hdmi.automaticLauncher, hdmi.manualFocus, hdmi.manualManagement);
         // An uncertain route blocks input writes, not safe launcher restoration.
         if(inputBlocked&&d.action()!=Action.RESTORE_LAUNCHER){
             cancelRetry();set(State.DEGRADED,"input cleanup uncertain; manual recovery required",s,Action.NONE,0);return;
@@ -225,20 +228,20 @@ public final class CoreService implements AutoCloseable {
         if (d.action() == Action.NONE) {
             cancelRetry(); set(d.state(), d.reason(), s, Action.NONE, 0); return;
         }
-        int count = attempts.getOrDefault(d.action(), 0);
+        int count = hdmi.attempts.getOrDefault(d.action(), 0);
         if (count >= 3) {
             cancelRetry(); set(State.DEGRADED, "retry budget exhausted: " + d.action(), s, d.action(), count);
             return;
         }
         // Callback storms must not bypass the retry interval.
-        if (retry != null && !retry.isDone()) {
+        if (hdmi.retry != null && !hdmi.retry.isDone()) {
             set(d.state(), "awaiting readback", s, d.action(), count); return;
         }
-        attempts.put(d.action(), ++count);
+        hdmi.attempts.put(d.action(), ++count);
         set(d.state(), d.reason(), s, d.action(), count);
         try {
             platform.perform(d.action(), s);
-            if(d.action()==Action.BIND_INPUT && platform.verifiedProgress(d.action()))attempts.remove(d.action());
+            if(d.action()==Action.BIND_INPUT && platform.verifiedProgress(d.action()))hdmi.attempts.remove(d.action());
         }
         catch (Exception e) {
             set(State.RECOVERING, "operation failed: " + d.action(), s, d.action(), count);
@@ -247,16 +250,16 @@ public final class CoreService implements AutoCloseable {
         scheduleRetry();
     }
     private void retryObservation(String reason,Snapshot s){
-        if(failedReads>=3){cancelRetry();set(State.DEGRADED,reason,s,Action.NONE,failedReads);return;}
-        if(retry==null||retry.isDone()){failedReads++;scheduleRetry();}
-        set(State.RECOVERING,reason,s,Action.NONE,failedReads);
+        if(hdmi.failedReads>=3){cancelRetry();set(State.DEGRADED,reason,s,Action.NONE,hdmi.failedReads);return;}
+        if(hdmi.retry==null||hdmi.retry.isDone()){hdmi.failedReads++;scheduleRetry();}
+        set(State.RECOVERING,reason,s,Action.NONE,hdmi.failedReads);
     }
     private Cleanup cleanup(boolean staleOnly) {
         try { return platform.cleanupInput(staleOnly); }
         catch (Exception e) { return Cleanup.BLOCKED; }
     }
     private void set(State state, String reason, Snapshot s, Action action, int count) {
-        if(status.state()!=state || !status.reason().equals(reason) || status.pending()!=action || status.attempts()!=count)
+        if(status.state()!=state || !status.reason().equals(reason) || status.pending()!=action || status.hdmi.attempts()!=count)
             log(state+" / "+reason+" / "+action+" / attempt="+count);
         status = new Status(state, reason, s, action, count, generation,active?Lifecycle.RUNNING:state==State.STOPPED?Lifecycle.STOPPED:Lifecycle.CLEANUP_REQUIRED);
     }

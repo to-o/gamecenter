@@ -54,6 +54,19 @@ public final class InputRouter {
     /** Snapshot only; callers must not infer system ownership from this map alone. */
     public Map<String,String> ownedSnapshot() { return Map.copyOf(owned); }
 
+    /** Observation may skip an unnecessary cleanup read, but never authorizes a write. */
+    public boolean canSkipStaleCleanup(View v){
+        if(owned.isEmpty())return true;
+        if(v==null||!v.known()||v.target()==null)return false;
+        for(var e:owned.entrySet()){
+            if(!e.getValue().equals(v.target().uniqueId())||!e.getValue().equals(v.associations().get(e.getKey())))return false;
+            long matching=v.devices().stream().filter(d->d.descriptor().equals(e.getKey())
+                &&d.route()==CorePolicy.Input.VERIFIED&&e.getValue().equals(d.readerDescriptorTarget())).count();
+            if(matching!=1)return false;
+        }
+        return true;
+    }
+
     /** Bind at most one unbound descriptor. Retry/reconcile is owned by CoreService. */
     public Result bindOne(SystemObservation.Hdmi expected) throws Exception {
         Objects.requireNonNull(expected);

@@ -10,13 +10,10 @@ import android.os.UserManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Display;
-import android.view.InputDevice;
 import gamecenter.core.CorePolicy;
 import gamecenter.core.CoreService;
 import gamecenter.core.SystemObservation;
 import gamecenter.core.InputRouter;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.Objects;
 
 final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
@@ -26,6 +23,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     private final InputManager inputs;
     private final InputRouter router;
     private boolean progress;
+    private InputRouter.View lastRouteView;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile Runnable changed;
     private volatile java.util.function.IntConsumer removed;
@@ -43,8 +41,8 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     }
     private final Runnable dispatch = () -> { Runnable cb=changed; if(cb!=null)cb.run(); };
     private void notifyChange() {
-        handler.removeCallbacks(dispatch);
-        handler.postDelayed(dispatch,500);
+        // Bounded first-event window: sustained storms cannot postpone dispatch forever.
+        if(!handler.hasCallbacks(dispatch))handler.postDelayed(dispatch,500);
     }
     @Override public void onDisplayAdded(int id) { notifyChange(); }
     @Override public void onDisplayRemoved(int id) {var cb=removed;if(cb!=null)cb.accept(id);notifyChange();}
@@ -58,24 +56,10 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         if(displays!=null)displays.unregisterDisplayListener(this);
         if(inputs!=null)inputs.unregisterInputDeviceListener(this);
     }
-    private record Pad(String name,String descriptor) {}
-    private Map<Integer,Pad> pads() {
-        Map<Integer,Pad> result=new HashMap<>();
-        for(int id:inputs.getInputDeviceIds()) {
-            InputDevice d=inputs.getInputDevice(id);
-            if(d==null)throw new IllegalStateException("device list changed");
-            if(d.isVirtual()||!d.isExternal())continue;
-            if(!d.supportsSource(InputDevice.SOURCE_GAMEPAD)&&!d.supportsSource(InputDevice.SOURCE_JOYSTICK))continue;
-            String descriptor=d.getDescriptor();
-            if(descriptor==null||descriptor.isBlank())throw new IllegalStateException("descriptor absent");
-            result.put(id,new Pad(d.getName(),descriptor));
-        }
-        return result;
-    }
     Bundle diagnostics() { return new Bundle(latest); }
     @Override public boolean runRequested(){return new StartupPolicy(context).read().run();}
     @Override public CorePolicy.Snapshot observe() {
-        Bundle b=new Bundle();
+        Bundle b=new Bundle();lastRouteView=null;
         b.putInt("rootUid",Process.myUid());
         b.putInt("pid",Process.myPid());
         boolean unlocked=false;
@@ -113,39 +97,59 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
                 b.putString("hdmi",d.getDisplayId()+" / "+size.x+"x"+size.y);
                 b.putFloat("refreshHz",m.getRefreshRate());
             }
-            Map<Integer,Pad> before=pads();
-            String inputDump=SystemProbe.read(SystemProbe.Query.INPUT);
-            SystemObservation.Inputs obs=SystemObservation.inputs(inputDump);
-            var global=SystemObservation.associations(inputDump);
-            Map<Integer,Pad> after=pads();
-            boolean stable=before.equals(after)&&obs.known()&&global.known();
-            route=stable?CorePolicy.Input.NONE:CorePolicy.Input.UNKNOWN;
-            StringBuilder ps=new StringBuilder();
-            for(var e:after.entrySet()) {
-                SystemObservation.Route row=obs.routes().get(e.getKey());
-                CorePolicy.Input v=stable&&hdmi!=null&&row!=null&&Objects.equals(row.name(),e.getValue().name())
-                    ?row.classify(hdmi.uniqueId()):CorePolicy.Input.UNKNOWN;
-                String mapping=global.entries().get(e.getValue().descriptor());
-                if((v==CorePolicy.Input.VERIFIED&&!Objects.equals(mapping,hdmi.uniqueId()))
-                    ||(v==CorePolicy.Input.NEEDS_BIND&&mapping!=null)) {
-                    v=CorePolicy.Input.UNKNOWN;
-                    b.putString("observationError","Input Reader and Java association map disagree");
+            // No HDMI and no owned route: skip input dumpsys when public enumeration
+            // confirms no pads. No mutation is authorized from this fast path.
+            try {
+                var before=ControllerInventory.read(inputs);
+                if(hdmi==null&&known&&before.isEmpty()&&router.ownedCount()==0&&router.unresolvedCount()==0
+                    &&before.equals(ControllerInventory.read(inputs))){
+                    route=CorePolicy.Input.NONE;b.putString("gamepads","none visible");
+                }else{
+                    String inputDump=SystemProbe.read(SystemProbe.Query.INPUT);
+                    var obs=SystemObservation.inputs(inputDump);
+                    var global=SystemObservation.associations(inputDump);
+                    var after=ControllerInventory.read(inputs);
+                    boolean stable=before.equals(after)&&obs.known()&&global.known();
+                    route=stable?CorePolicy.Input.NONE:CorePolicy.Input.UNKNOWN;
+                    StringBuilder ps=new StringBuilder();
+                    java.util.List<InputRouter.Device> observed=new java.util.ArrayList<>();
+                    for(var pad:after){
+                        var row=obs.routes().get(pad.id());
+                        CorePolicy.Input v=stable&&hdmi!=null&&row!=null&&Objects.equals(row.name(),pad.name())
+                            ?row.classify(hdmi.uniqueId()):CorePolicy.Input.UNKNOWN;
+                        String mapping=global.entries().get(pad.descriptor());
+                        if((v==CorePolicy.Input.VERIFIED&&!Objects.equals(mapping,hdmi.uniqueId()))
+                            ||(v==CorePolicy.Input.NEEDS_BIND&&mapping!=null)){
+                            v=CorePolicy.Input.UNKNOWN;
+                            b.putString("observationError","Input Reader and Java association map disagree");
+                        }
+                        String readerTarget=stable&&row!=null&&row.complete()&&row.external()&&Objects.equals(row.name(),pad.name())
+                            ?row.descriptorTarget():null;
+                        observed.add(new InputRouter.Device(pad.descriptor(),v,readerTarget));
+                        ps.append(pad.name()).append(" / ").append(v).append("\n");
+                        if(v==CorePolicy.Input.UNKNOWN||route==CorePolicy.Input.UNKNOWN)route=CorePolicy.Input.UNKNOWN;
+                        else if(v==CorePolicy.Input.CONFLICT||route==CorePolicy.Input.CONFLICT)route=CorePolicy.Input.CONFLICT;
+                        else if(v==CorePolicy.Input.NEEDS_BIND||route==CorePolicy.Input.NEEDS_BIND)route=CorePolicy.Input.NEEDS_BIND;
+                        else route=CorePolicy.Input.VERIFIED;
+                    }
+                    b.putString("gamepads",ps.length()==0?"none visible":ps.toString());
+                    focusKnown=stable&&obs.focusId()!=null&&obs.focusId()>=0;
+                    focused=focusKnown&&hdmi!=null&&obs.focusId()==hdmi.id();
+                    lastRouteView=new InputRouter.View(known&&stable,target.target(),observed,global.entries());
                 }
-                ps.append(e.getValue().name()).append(" / ").append(v).append("\n");
-                if(v==CorePolicy.Input.UNKNOWN||route==CorePolicy.Input.UNKNOWN)route=CorePolicy.Input.UNKNOWN;
-                else if(v==CorePolicy.Input.CONFLICT||route==CorePolicy.Input.CONFLICT)route=CorePolicy.Input.CONFLICT;
-                else if(v==CorePolicy.Input.NEEDS_BIND||route==CorePolicy.Input.NEEDS_BIND)route=CorePolicy.Input.NEEDS_BIND;
-                else route=CorePolicy.Input.VERIFIED;
+            }catch(Exception e){
+                lastRouteView=null;route=CorePolicy.Input.UNKNOWN;focusKnown=false;focused=false;
+                b.putString("gamepads","unknown");b.putString("observationError","input: "+e.getClass().getSimpleName());
             }
-            b.putString("gamepads",ps.length()==0?"none visible":ps.toString());
-            focusKnown=stable&&obs.focusId()!=null&&obs.focusId()>=0;
-            focused=focusKnown&&hdmi!=null&&obs.focusId()==hdmi.id();
-            if(hdmi!=null)front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),hdmi.id());
+            if(hdmi!=null){
+                try{front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),hdmi.id());}
+                catch(Exception e){front=CorePolicy.Frontend.UNKNOWN;b.putString("observationError","activity: "+e.getClass().getSimpleName());}
+            }
             SystemObservation.Displays end=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
             if(!target.equals(end))throw new IllegalStateException("HDMI changed during observation");
         } catch(Exception e) {
             // An observation failure never implies a disconnected or unbound device.
-            known=false;hdmi=null;route=CorePolicy.Input.UNKNOWN;
+            lastRouteView=null;known=false;hdmi=null;route=CorePolicy.Input.UNKNOWN;
             front=CorePolicy.Frontend.UNKNOWN;focusKnown=false;focused=false;
             b.putString("observationError",e.getClass().getSimpleName());
             b.putString("gamepads","unknown");
@@ -165,6 +169,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     @Override public CoreService.Cleanup cleanupInput(boolean staleOnly) throws Exception {
         if(router==null)return CoreService.Cleanup.NONE;
         if(router.unresolvedCount()!=0)return CoreService.Cleanup.BLOCKED;
+        if(staleOnly&&router.canSkipStaleCleanup(lastRouteView))return CoreService.Cleanup.NONE;
         var r=staleOnly?router.releaseStaleOne():router.releaseAll(false,16);
         if(r==InputRouter.Result.NO_CHANGE)return CoreService.Cleanup.NONE;
         if(r!=InputRouter.Result.CHANGED)return CoreService.Cleanup.BLOCKED;

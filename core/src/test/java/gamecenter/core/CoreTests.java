@@ -351,6 +351,12 @@ public final class CoreTests {
             awaitState(cc,State.READY,2000);
             check(transientRead.calls.get()==1,"transient discovery recovers without new callback");
         }
+        InputRouter emptyRouter=new InputRouter(new InputRouter.Backend(){
+            public InputRouter.View read(){throw new AssertionError("no backend query needed");}
+            public void add(String a,String b){throw new AssertionError();}
+            public void remove(String a){throw new AssertionError();}
+        });
+        check(emptyRouter.canSkipStaleCleanup(null),"empty owned routes skip redundant cleanup observation");
         InputRouterTests.run();
         passed+=InputRouterTests.passed;
         System.out.println("TOTAL PASS: "+passed);
