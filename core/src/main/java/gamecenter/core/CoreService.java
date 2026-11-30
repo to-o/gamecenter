@@ -41,7 +41,7 @@ public final class CoreService implements AutoCloseable {
     private final long retryMillis;
     private ScheduledFuture<?> retry;
     private volatile boolean closed;
-    private boolean active, automaticLauncher, manualFocus;
+    private boolean active, automaticLauncher, manualFocus, manualManagement;
     private String session;
     private volatile long generation;
     private Status status = new Status(State.STOPPED, "not started", null, Action.NONE, 0, 0);
@@ -77,7 +77,7 @@ public final class CoreService implements AutoCloseable {
                         case REPAIR -> {
                             if (active) {
                                 cancelRetry(); attempts.clear();
-                                automaticLauncher = true; manualFocus = true;
+                                automaticLauncher = true; manualFocus = true; manualManagement = true;
                                 reconcile();
                             }
                         }
@@ -133,7 +133,7 @@ public final class CoreService implements AutoCloseable {
     }
     private void reset() {
         cancelRetry(); attempts.clear(); session = null;
-        automaticLauncher = false; manualFocus = false; generation++;
+        automaticLauncher = false; manualFocus = false; manualManagement = false; generation++;
     }
     private void cancelRetry() {
         if (retry != null) { retry.cancel(false); retry = null; }
@@ -169,18 +169,20 @@ public final class CoreService implements AutoCloseable {
             if (!Objects.equals(session, current)) {
                 cancelRetry(); attempts.clear();
                 session = current; generation++;
-                automaticLauncher = current != null; manualFocus = false;
+                automaticLauncher = current != null; manualFocus = false; manualManagement = false;
             }
         }
         if (s.frontend() == Frontend.DECK || s.frontend() == Frontend.GAME ||
-            s.frontend() == Frontend.OTHER) automaticLauncher = false;
+            s.frontend() == Frontend.OTHER ||
+            (s.frontend()==Frontend.MANAGEMENT_ONLY && !manualManagement)) automaticLauncher = false;
+        if (s.frontend()!=Frontend.MANAGEMENT_ONLY) manualManagement=false;
         if (s.focusKnown() && s.externalFocus()) manualFocus = false;
         // Clear an action's retry budget only after affirmative observation of success.
         if (s.hdmi() != null && s.hdmi().displayReady()) attempts.remove(Action.APPLY_DISPLAY);
         if (s.frontend() == Frontend.DECK) attempts.remove(Action.RESTORE_LAUNCHER);
         if (s.input() == Input.VERIFIED || s.input() == Input.NONE) attempts.remove(Action.BIND_INPUT);
         if (s.focusKnown() && s.externalFocus()) attempts.remove(Action.RESTORE_FOCUS);
-        Decision d = CorePolicy.evaluate(s, active, automaticLauncher, manualFocus);
+        Decision d = CorePolicy.evaluate(s, active, automaticLauncher, manualFocus, manualManagement);
         if (d.action() == Action.NONE) {
             cancelRetry(); set(d.state(), d.reason(), s, Action.NONE, 0); return;
         }

@@ -6,7 +6,7 @@ import java.util.Objects;
 public final class CorePolicy {
     public enum State { WAIT_SYSTEM, WAIT_UNLOCK, IDLE, CONNECTING, CONFIGURING,
         READY, GAMING, RECOVERING, DEGRADED, STOPPED }
-    public enum Frontend { UNKNOWN, EMPTY, STAGE, DECK, GAME, OTHER }
+    public enum Frontend { UNKNOWN, EMPTY, STAGE, DECK, GAME, MANAGEMENT_ONLY, OTHER }
     public enum Input { NONE, VERIFIED, NEEDS_BIND, CONFLICT, UNKNOWN }
     public enum Action { NONE, APPLY_DISPLAY, RESTORE_LAUNCHER, BIND_INPUT, RESTORE_FOCUS }
     public record Display(int id, String uniqueId, int physicalWidth, int physicalHeight,
@@ -41,6 +41,10 @@ public final class CorePolicy {
     private CorePolicy() {}
     public static Decision evaluate(Snapshot s, boolean active, boolean automaticLauncher,
                                     boolean manualFocus) {
+        return evaluate(s,active,automaticLauncher,manualFocus,false);
+    }
+    public static Decision evaluate(Snapshot s, boolean active, boolean automaticLauncher,
+                                    boolean manualFocus, boolean explicitManagement) {
         if (!active) return waitAt(State.STOPPED, "user stopped");
         if (!s.systemReady()) return waitAt(State.WAIT_SYSTEM, "system not ready");
         if (!s.unlocked()) return waitAt(State.WAIT_UNLOCK, "user not unlocked");
@@ -51,7 +55,9 @@ public final class CorePolicy {
         if (s.frontend() == Frontend.UNKNOWN)
             return waitAt(State.DEGRADED, "foreground unknown");
         boolean game = s.frontend() == Frontend.GAME;
-        boolean protectedSession = game || s.frontend() == Frontend.OTHER;
+        boolean protectedSession = game || s.frontend() == Frontend.OTHER || s.frontend()==Frontend.MANAGEMENT_ONLY;
+        if (s.frontend()==Frontend.MANAGEMENT_ONLY && explicitManagement && automaticLauncher)
+            return new Decision(State.CONFIGURING, Action.RESTORE_LAUNCHER, "explicit management-only handoff");
         if (!protectedSession && automaticLauncher &&
             (s.frontend() == Frontend.EMPTY || s.frontend() == Frontend.STAGE)) {
             // One UI may reject wm size before an Activity exists; initialize frontend first.

@@ -31,7 +31,7 @@ final class ExternalDisplayActions {
                 run("/system/bin/wm","size","1920x1080","-d",d);
             }
             case RESTORE_LAUNCHER -> {
-                if(front==CorePolicy.Frontend.EMPTY)
+                if(front==CorePolicy.Frontend.EMPTY || front==CorePolicy.Frontend.MANAGEMENT_ONLY)
                     run("/system/bin/am","start","-W","--display",d,"--windowingMode","1","-n",STAGE);
                 else if(front==CorePolicy.Frontend.STAGE) {
                     // Jarn v4.3 Stage X action. Explicit known component only.

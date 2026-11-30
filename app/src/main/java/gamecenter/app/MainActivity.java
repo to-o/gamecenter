@@ -177,11 +177,9 @@ public final class MainActivity extends Activity {
         long attempt=generation;
         busy=true;renderButtons();
         output.setText("退出管理界面后重新检查外屏；其他应用不会被强制退出。");
-        if(!moveTaskToBack(true)) {
-            busy=false;
-            output.setText("无法退出管理界面，未执行外屏修复。");
-            renderButtons();return;
-        }
+        // When this is the only external task, One UI may keep it foreground.
+        // Core permits launcher recovery only for a freshly verified sole management task.
+        moveTaskToBack(true);
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(()->{
             if(destroyed||attempt!=generation||remote==null)return;
             busy=false;

@@ -164,12 +164,21 @@ public final class SystemObservation {
     /** Only an explicit known Jarn component or a known empty task section is classified. */
     public static CorePolicy.Frontend frontend(String dump,int target) {
         boolean inside=false, seen=false, hasActivity=false;
+        int histories=0;
+        boolean managementOnly=true;
         String top=null;
+        String management="io.github.to_o.gamecenter/gamecenter.app.MainActivity";
+        Pattern history=Pattern.compile("\\* Hist\\s*#\\d+: ActivityRecord\\{[^}]*? u0 (\\S+) t\\d+");
         for(String line:dump.split("\\R")) {
             Matcher m=TASK_DISPLAY.matcher(line);
             if(m.matches()) {inside=Integer.parseInt(m.group(1))==target;seen|=inside;continue;}
             if(!inside)continue;
             if(line.contains("ActivityRecord{"))hasActivity=true;
+            if(line.contains("* Hist")) {
+                Matcher h=history.matcher(line);
+                if(!h.find() || !management.equals(h.group(1))) managementOnly=false;
+                else histories++;
+            }
             Matcher t=TOP.matcher(line);
             if(t.find()) {
                 if(top!=null && !top.equals(t.group(1)))return CorePolicy.Frontend.UNKNOWN;
@@ -177,6 +186,7 @@ public final class SystemObservation {
             }
         }
         if(top==null)return seen && !hasActivity ? CorePolicy.Frontend.EMPTY : CorePolicy.Frontend.UNKNOWN;
+        if(top.equals(management) && managementOnly && histories==1)return CorePolicy.Frontend.MANAGEMENT_ONLY;
         if(top.equals("jr.brian.home/jr.brian.jarnfe.shell.JarnDeckActivity"))return CorePolicy.Frontend.DECK;
         if(top.equals("jr.brian.home/jr.brian.jarnfe.shell.JarnStageActivity"))return CorePolicy.Frontend.STAGE;
         if(top.startsWith("org.nx2a.supermarioodyssey/") || top.startsWith("dev.eden.eden_emulator/"))return CorePolicy.Frontend.GAME;

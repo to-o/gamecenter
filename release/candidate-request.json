@@ -1,5 +1,5 @@
 {
-  "version": "0.2.4-candidate",
+  "version": "0.2.5-candidate",
   "trial_writes": true,
-  "reason": "Fix serialized boot broadcast deadlock; verify one-shot service"
+  "reason": "Fix explicitly requested recovery from sole management task"
 }

@@ -133,6 +133,21 @@ public final class CoreTests {
         check(SystemObservation.frontend(activities,0)==Frontend.EMPTY,"empty display section");
         check(SystemObservation.frontend(activities,99)==Frontend.UNKNOWN,"missing display section");
         check(SystemObservation.frontend(activities.replace("jr.brian.home/jr.brian.jarnfe.shell.JarnDeckActivity","other.game/.Activity"),11)==Frontend.OTHER,"unclassified foreground protected");
+        String own=activities.replace("jr.brian.home/jr.brian.jarnfe.shell.JarnDeckActivity","io.github.to_o.gamecenter/gamecenter.app.MainActivity")
+            .replace("Display #0", "    * Hist  #0: ActivityRecord{123 u0 io.github.to_o.gamecenter/gamecenter.app.MainActivity t162}\nDisplay #0");
+        check(SystemObservation.frontend(own,11)==Frontend.MANAGEMENT_ONLY,"exact sole management task");
+        check(SystemObservation.frontend(own.replace("Display #0","    * Hist  #0: ActivityRecord{456 u0 dev.eden.eden_emulator/.GameActivity t163}\nDisplay #0"),11)==Frontend.OTHER,"management with hidden game protected");
+        check(SystemObservation.frontend(own.replace("* Hist  #0","* Unknown  #0"),11)==Frontend.OTHER,"unverified management history protected");
+        decision(snap(HD,Frontend.MANAGEMENT_ONLY,Input.NONE,true),true,false,State.DEGRADED,Action.NONE,"management startup never reclaims display");
+        check(CorePolicy.evaluate(snap(HD,Frontend.MANAGEMENT_ONLY,Input.NONE,true),true,true,false,true).action()==Action.RESTORE_LAUNCHER,"explicit sole management handoff");
+        check(CorePolicy.evaluate(snap(HD,Frontend.OTHER,Input.NONE,true),true,true,false,true).action()==Action.NONE,"explicit handoff protects unrelated foreground");
+        Fake ownPlatform=new Fake(snap(HD,Frontend.MANAGEMENT_ONLY,Input.NONE,true));
+        try(CoreService coordinator=new CoreService(ownPlatform,80)) {
+            cmd(coordinator,START); check(ownPlatform.calls.get()==0,"startup does not launch over management");
+            cmd(coordinator,REPAIR); check(ownPlatform.calls.get()==1,"manual sole-task repair submitted");
+            ownPlatform.snapshot=snap(HD,Frontend.GAME,Input.NONE,true); coordinator.onObservationChanged(); cmd(coordinator,STATUS);
+            Thread.sleep(180); check(ownPlatform.calls.get()==1,"handoff retries cancelled for game");
+        }
         Fake diagnostic=new Fake(snap(HD,Frontend.DECK,Input.NEEDS_BIND,true)) {
             @Override public boolean writesEnabled(){return false;}
         };
