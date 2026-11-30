@@ -1,5 +1,5 @@
 {
-  "version": "0.2.7-candidate",
+  "version": "0.3.0-candidate",
   "trial_writes": true,
-  "reason": "Simplify to four native pages"
+  "reason": "Cover screen first compact UI and isolated HDMI repair"
 }

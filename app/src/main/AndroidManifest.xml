@@ -5,7 +5,12 @@
         android:theme="@style/GameCenterTheme">
         <service android:name=".BootstrapService" android:exported="false"
             android:foregroundServiceType="shortService" />
-        <activity android:name=".MainActivity" android:exported="true">
+        <receiver android:name=".CoverWidgetProvider" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/gc_cover_widget_info" />
+            <meta-data android:name="com.samsung.android.appwidget.provider" android:resource="@xml/gc_cover_samsung_info" />
+        </receiver>
+        <activity android:name=".MainActivity" android:exported="true" android:resizeableActivity="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

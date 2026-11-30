@@ -30,7 +30,17 @@ public final class MainActivity extends Activity {
     private TextView output;
     private ControlCenterView dashboard;
     private Button connect, refresh, stop, autostart, repair, restart, trial, recover;
-    private enum Request { START, STATUS, REPAIR, RESTART, RECOVER_INPUT }
+    private enum Request { START, STATUS, CACHED, REPAIR, REPAIR_ENV, RESTART, RECOVER_INPUT }
+    private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean visible;
+    private Bundle lastSnapshot;
+    private final Runnable refreshTick=new Runnable() {
+        @Override public void run() {
+            if(!visible||destroyed)return;
+            if(remote!=null&&!busy&&!restartPending)query(Request.CACHED);
+            uiHandler.postDelayed(this,3000);
+        }
+    };
     private Intent daemonIntent() {
         return new Intent(this, GameCenterRootService.class)
             .addCategory(RootService.CATEGORY_DAEMON_MODE);
@@ -50,6 +60,7 @@ public final class MainActivity extends Activity {
             busy = false;
             requested = false;
             generation++;
+            lastSnapshot=null;
             if(!restartPending) output.setText("Root 服务连接已断开；可手动重新连接。");
             renderButtons();
         }
@@ -70,6 +81,13 @@ public final class MainActivity extends Activity {
         output = dashboard.message();
         output.setText(BuildConfig.TRIAL_WRITES ? "试验版默认只读；必须明确启用系统操作。" : "只读验证版；不会修改 HDMI 或手柄绑定。");
         setContentView(dashboard);
+        dashboard.setOnApplyWindowInsetsListener((v,insets)->{
+            android.graphics.Insets safe=insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                | android.view.WindowInsets.Type.displayCutout());
+            dashboard.safeInsets(safe);
+            return insets;
+        });
+        dashboard.requestApplyInsets();
         renderButtons();
         dashboard.initialFocus();
     }
@@ -87,6 +105,7 @@ public final class MainActivity extends Activity {
         autostart.setText(policy.auto() ? "关闭开机自启" : "启用开机自启");
         autostart.setEnabled(!busy && !restartPending && (policy.auto() || remote != null));
         dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), policy.auto(), policy.run(), enabled);
+        if(remote==null)lastSnapshot=null;
     }
     private void recoverInput() {
         if(remote==null||busy||restartPending||!new WritePolicy(this).enabled())return;
@@ -147,7 +166,7 @@ public final class MainActivity extends Activity {
                 remote=null;
                 releaseBinding();
                 persist(new StartupPolicy(this).read().auto(), false);
-                output.setText("Root 连接超时。请通过 scrcpy 查看内屏 Magisk 授权，再点击连接重试。");
+                output.setText("Root 连接超时。请在小外屏检查 Magisk 授权；若授权窗口不可见，需使用独立 ADB/scrcpy 恢复通道。");
                 renderButtons();
             }
         }, 15000);
@@ -158,6 +177,21 @@ public final class MainActivity extends Activity {
      */
     private void repairAfterHandoff() {
         if(remote==null||busy||restartPending)return;
+        // Only hand off our Activity if a confirmed HDMI observation identifies
+        // this Activity's own display as the HDMI target. Never hide the cover UI.
+        int own=getDisplay()==null?-1:getDisplay().getDisplayId();
+        Bundle s=lastSnapshot;
+        boolean onHdmi=false;
+        if(s!=null&&s.getBoolean("hdmiKnown",false)&&own>=0){
+            String hd=s.getString("hdmi","");
+            try{onHdmi=!hd.isEmpty()&&Integer.parseInt(hd.split(" / ",2)[0])==own;}
+            catch(RuntimeException ignored){}
+        }
+        if(!onHdmi){
+            output.setText("正在重新检查 HDMI 与手柄；保留本机管理界面。");
+            query(Request.REPAIR_ENV);
+            return;
+        }
         long attempt=generation;
         busy=true;renderButtons();
         output.setText("退出管理界面后重新检查外屏；其他应用不会被强制退出。");
@@ -175,7 +209,8 @@ public final class MainActivity extends Activity {
         if (service == null || busy) return;
         busy = true;
         long attempt = generation;
-        renderButtons();
+        boolean passive=request==Request.CACHED;
+        if(!passive)renderButtons();
         worker.execute(() -> {
             String result;
             Bundle observed = null;
@@ -184,7 +219,9 @@ public final class MainActivity extends Activity {
                 Bundle b = switch(request) {
                     case START -> service.startDiagnostics();
                     case STATUS -> service.getDiagnostics();
+                    case CACHED -> service.getCachedDiagnostics();
                     case REPAIR -> service.repairDiagnostics();
+                    case REPAIR_ENV -> service.repairEnvironment();
                     case RESTART -> service.restartDiagnostics();
                     case RECOVER_INPUT -> service.recoverInputIntent();
                 };
@@ -203,11 +240,12 @@ public final class MainActivity extends Activity {
                 if (destroyed || attempt != generation) return;
                 busy = false;
                 lastPid=pid;
+                lastSnapshot=snapshot==null?null:new Bundle(snapshot);
                 dashboard.snapshot(snapshot);
                 if(restartingPid>0 && pid>0) {
                     output.setText((pid!=restartingPid?"进程 PID 已变化，需实机验收完整重启":"进程 PID 未变化，重启未确认")+" · "+message);
                     restartingPid=-1;
-                } else output.setText(message);
+                } else if(!passive||snapshot==null)output.setText(message);
                 renderButtons();
             });
         });
@@ -294,8 +332,15 @@ public final class MainActivity extends Activity {
             output.setText("停止请求异常：" + e.getClass().getSimpleName());
         } finally { requested = false; renderButtons(); }
     }
+    @Override protected void onResume(){
+        super.onResume();visible=true;
+        uiHandler.removeCallbacks(refreshTick);uiHandler.postDelayed(refreshTick,3000);
+    }
+    @Override protected void onPause(){
+        visible=false;uiHandler.removeCallbacks(refreshTick);super.onPause();
+    }
     @Override public void onDestroy() {
-        destroyed = true;
+        destroyed = true;visible=false;uiHandler.removeCallbacksAndMessages(null);
         generation++;
         clearRestartWait();
         releaseBinding();

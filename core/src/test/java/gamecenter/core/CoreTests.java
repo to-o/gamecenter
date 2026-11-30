@@ -101,6 +101,27 @@ public final class CoreTests {
             check(q.calls.get()==1,"physical reconnect permits launcher");
             cmd(c,STOP);
         }
+        Fake cover=new Fake(snap(HD,Frontend.DECK,Input.VERIFIED,false));
+        try(CoreService c=new CoreService(cover,80)){
+            cmd(c,START);cmd(c,REPAIR_ENV);
+            check(cover.calls.get()==0,"cover repair never forces HDMI focus");
+            cover.snapshot=snap(HD,Frontend.GAME,Input.VERIFIED,false);
+            cmd(c,REPAIR_ENV);
+            check(cover.calls.get()==0&&cmd(c,STATUS).state()==State.GAMING,"cover repair preserves active game");
+            cover.snapshot=snap(HD,Frontend.MANAGEMENT_ONLY,Input.NONE,false);
+            cmd(c,REPAIR_ENV);
+            check(cover.calls.get()==0,"cover repair does not reclaim HDMI management task");
+            cover.snapshot=snap(HD,Frontend.EMPTY,Input.NONE,false);
+            cmd(c,REPAIR_ENV);
+            check(cover.calls.get()==1,"cover repair can restore empty HDMI");
+            cmd(c,STOP);
+        }
+        Fake passive=new Fake(snap(HD,Frontend.DECK,Input.VERIFIED,true));
+        try(CoreService c=new CoreService(passive,80)){
+            cmd(c,START);passive.snapshot=snap(HD,Frontend.DECK,Input.NEEDS_BIND,true);
+            cmd(c,STATUS);cmd(c,STATUS);
+            check(passive.calls.get()==0,"cached UI status does not reconcile or write");
+        }
         Fake r=new Fake(snap(HD,Frontend.DECK,Input.NEEDS_BIND,true)); r.fail=true;
         try(CoreService c=new CoreService(r,80)) {
             cmd(c,START);

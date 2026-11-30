@@ -28,7 +28,8 @@ public final class GameCenterRootService extends RootService {
     private void authorize() {
         if (Binder.getCallingUid() != allowedUid) throw new SecurityException("Unauthorized caller");
     }
-    private Bundle query(CoreService.Command command) {
+    private Bundle query(CoreService.Command command) { return query(command,true); }
+    private Bundle query(CoreService.Command command,boolean refresh) {
         authorize();
         long token = Binder.clearCallingIdentity();
         try {
@@ -36,9 +37,9 @@ public final class GameCenterRootService extends RootService {
                 command = CoreService.Command.STOP;
             }
             if (command == CoreService.Command.STOP || command == CoreService.Command.RECOVER_INPUT) home.close();
-            if (command == CoreService.Command.STATUS) core.onObservationChanged();
+            if (command == CoreService.Command.STATUS && refresh) core.onObservationChanged();
             CoreService.Status state = core.submit(command).get(16, TimeUnit.SECONDS);
-            if ((command == CoreService.Command.START || command == CoreService.Command.RESTART || command == CoreService.Command.REPAIR)
+            if ((command == CoreService.Command.START || command == CoreService.Command.RESTART || command == CoreService.Command.REPAIR || command == CoreService.Command.REPAIR_ENV)
                 && platform.writesEnabled() && new StartupPolicy(this).read().run()) home.start();
             Bundle b = platform.diagnostics();
             b.putBoolean("homeObserver",home.running());
@@ -61,6 +62,8 @@ public final class GameCenterRootService extends RootService {
         @Override public Bundle restartDiagnostics() { return query(CoreService.Command.RESTART); }
         @Override public Bundle repairDiagnostics() { return query(CoreService.Command.REPAIR); }
         @Override public Bundle recoverInputIntent() { return query(CoreService.Command.RECOVER_INPUT); }
+        @Override public Bundle getCachedDiagnostics() { return query(CoreService.Command.STATUS,false); }
+        @Override public Bundle repairEnvironment() { return query(CoreService.Command.REPAIR_ENV); }
     };
     @Override public IBinder onBind(Intent intent) { return api; }
     @Override public void onDestroy() {

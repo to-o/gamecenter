@@ -1,0 +1,6 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center" android:padding="20dp" android:background="#10151C">
+<ImageView android:layout_width="72dp" android:layout_height="72dp" android:src="@drawable/ic_gamecenter" android:contentDescription="GameCenter"/>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="GameCenter" android:gravity="center" android:textColor="#EDF5FF" android:textStyle="bold" android:textSize="24sp" android:paddingTop="12dp"/>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="外屏控制中心" android:gravity="center" android:textColor="#A4B6CE" android:textSize="14sp" android:padding="8dp"/>
+<TextView android:id="@+id/gc_cover_open" android:layout_width="match_parent" android:layout_height="56dp" android:gravity="center" android:text="打开控制中心" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="17sp" android:background="#22538C" />
+</LinearLayout>

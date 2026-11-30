@@ -9,4 +9,6 @@ interface IRootControl {
     Bundle restartDiagnostics();
     Bundle repairDiagnostics();
     Bundle recoverInputIntent();
+    Bundle getCachedDiagnostics();
+    Bundle repairEnvironment();
 }

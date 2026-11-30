@@ -25,7 +25,7 @@ public final class CoreService implements AutoCloseable {
          */
         void perform(Action action, Snapshot expected) throws Exception;
     }
-    public enum Command { START, STOP, RESTART, REPAIR, STATUS, RECOVER_INPUT }
+    public enum Command { START, STOP, RESTART, REPAIR, STATUS, RECOVER_INPUT, REPAIR_ENV }
     public record Status(State state, String reason, Snapshot observation, Action pending,
                          int attempts, long generation) {}
     private final Platform platform;
@@ -78,6 +78,13 @@ public final class CoreService implements AutoCloseable {
                             if (active) {
                                 cancelRetry(); attempts.clear();
                                 automaticLauncher = true; manualFocus = true; manualManagement = true;
+                                reconcile();
+                            }
+                        }
+                        case REPAIR_ENV -> {
+                            if(active){
+                                cancelRetry();attempts.clear();
+                                automaticLauncher=true;manualFocus=false;manualManagement=false;
                                 reconcile();
                             }
                         }
