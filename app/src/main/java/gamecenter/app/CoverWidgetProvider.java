@@ -15,7 +15,7 @@ public final class CoverWidgetProvider extends AppWidgetProvider {
         for(int id:ids){
             RemoteViews view=new RemoteViews(context.getPackageName(),R.layout.gc_cover_widget);
             Intent intent=new Intent(context,MainActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
             // Samsung's documented Z Flip5 Flex Window ID is 1; do not assume it on other models.
             if(Build.MANUFACTURER.equalsIgnoreCase("samsung")&&Build.MODEL.startsWith("SM-F731")){
                 ActivityOptions options=ActivityOptions.makeBasic().setLaunchDisplayId(1);

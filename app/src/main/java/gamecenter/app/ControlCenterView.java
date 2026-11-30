@@ -31,7 +31,7 @@ final class ControlCenterView extends LinearLayout {
     private final int horizontalPad, topPad, bottomPad;
     private final LinearLayout primary;
     private Button mainStart, mainRepair;
-    private final TextView pageHeading;
+
     private final ScrollView scroll;
     private final LinearLayout content, controls, options, metrics, detailRows;
     private final TextView message, serviceValue, serviceSub, hdmiValue, hdmiSub, padValue, padSub, policyValue, policySub;
@@ -68,14 +68,13 @@ final class ControlCenterView extends LinearLayout {
         scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);
         addView(scroll,new LayoutParams(-1,0,1));
         content=vertical();scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
-        pageHeading=text("",compact?15:20,CYAN,true);pageHeading.setVisibility(GONE);content.addView(pageHeading);
         for(String key:new String[]{"overview","devices","logs","settings"}){
             LinearLayout page=vertical();pages.put(key,page);content.addView(page,lp(-1,-2));
         }
         LinearLayout overview=pages.get("overview"), body=dual?horizontal():vertical(),left=vertical(),right=vertical();
         body.setGravity(Gravity.TOP);overview.addView(body);
         if(dual){body.addView(left,new LayoutParams(0,-2,1));LayoutParams p=new LayoutParams(0,-2,1);p.leftMargin=dp(16);body.addView(right,p);}
-        else {body.addView(left);space(body,12);body.addView(right);}
+        else {body.addView(left);space(body,compact?2:12);body.addView(right);}
         LinearLayout svc=compact?panel("核心服务","",CYAN):panel("核心服务","ROOT · 统一后台服务",CYAN);left.addView(svc);
         serviceValue=text("未连接",compact?22:26,WHITE,true);svc.addView(serviceValue);
         serviceSub=text("等待连接",compact?11:13,MUTED,false);serviceSub.setPadding(0,dp(3),0,dp(compact?5:12));svc.addView(serviceSub);

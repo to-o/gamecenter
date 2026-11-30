@@ -32,12 +32,12 @@ public final class MainActivity extends Activity {
     private Button connect, refresh, stop, autostart, repair, restart, trial, recover;
     private enum Request { START, STATUS, CACHED, REPAIR, REPAIR_ENV, RESTART, RECOVER_INPUT }
     private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
-    private boolean visible;
+    private boolean visible, cacheInFlight;
     private Bundle lastSnapshot;
     private final Runnable refreshTick=new Runnable() {
         @Override public void run() {
             if(!visible||destroyed)return;
-            if(remote!=null&&!busy&&!restartPending)query(Request.CACHED);
+            if(remote!=null&&!busy&&!restartPending&&!cacheInFlight)query(Request.CACHED);
             uiHandler.postDelayed(this,3000);
         }
     };
@@ -67,6 +67,7 @@ public final class MainActivity extends Activity {
     }; }
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        getWindow().setDecorFitsSystemWindows(false);
         dashboard = new ControlCenterView(this);
         connect = dashboard.action("start", "启动", v -> connect());
         refresh = dashboard.action("refresh", "刷新设备状态", v -> query(Request.STATUS));
@@ -206,10 +207,10 @@ public final class MainActivity extends Activity {
     }
     private void query(Request request) {
         IRootControl service = remote;
-        if (service == null || busy) return;
-        busy = true;
-        long attempt = generation;
         boolean passive=request==Request.CACHED;
+        if (service == null || busy || (passive&&cacheInFlight)) return;
+        if(passive)cacheInFlight=true;else busy=true;
+        long attempt = generation;
         if(!passive)renderButtons();
         worker.execute(() -> {
             String result;
@@ -237,8 +238,9 @@ public final class MainActivity extends Activity {
             Bundle snapshot=observed;
             int pid=observedPid;
             runOnUiThread(() -> {
-                if (destroyed || attempt != generation) return;
-                busy = false;
+                if(passive)cacheInFlight=false;
+                if (destroyed || attempt != generation || (passive&&(!visible||busy))) return;
+                if(!passive)busy = false;
                 lastPid=pid;
                 lastSnapshot=snapshot==null?null:new Bundle(snapshot);
                 dashboard.snapshot(snapshot);
