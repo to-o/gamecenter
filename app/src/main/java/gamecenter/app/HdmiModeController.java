@@ -79,7 +79,7 @@ final class HdmiModeController {
         String current=read();
         // Preserve an already configured external value, but never claim its ownership.
         // Without a connected EDID we cannot verify a new television's selector.
-        if(!connected)return TARGET.equals(current);
+        if(!connected)return false;
         var drm=DrmInventory.connected();
         if(drm==null||!VALIDATED_EDID.equals(drm.edidSha256())||!drm.resolutions().contains("1920x1080"))
             return false;

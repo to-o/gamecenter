@@ -1,1 +1,1 @@
-{"version":"0.5.7-candidate","reason":"Guarded EDID profile and durable per-display resource rollback; includes 0.5.6 core fixes"}
+{"version":"0.5.7-candidate","reason":"Revalidate attached EDID and expose cached status during long operations"}

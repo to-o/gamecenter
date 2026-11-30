@@ -64,8 +64,9 @@ public final class CoreService implements AutoCloseable {
     private volatile boolean closed;
     private boolean active;
     private boolean displayPrepared,vendorModeArmed;
+    private String preparedKey;
     private volatile long generation;
-    private Status status = new Status(State.STOPPED, "not started", null, Action.NONE, 0, 0, Lifecycle.STOPPED);
+    private volatile Status status = new Status(State.STOPPED, "not started", null, Action.NONE, 0, 0, Lifecycle.STOPPED);
 
     public CoreService(Platform platform) { this(platform, 1000); }
     CoreService(Platform platform, long retryMillis) {
@@ -80,11 +81,12 @@ public final class CoreService implements AutoCloseable {
         private final java.util.concurrent.atomic.AtomicInteger phase=new java.util.concurrent.atomic.AtomicInteger();
         private boolean begin(){return phase.compareAndSet(0,1);}
         public boolean cancelBeforeStart(){
-            if(!phase.compareAndSet(0,2))return false;
-            super.cancel(false);return true;
+            if(isDone()||!phase.compareAndSet(0,2))return false;
+            return super.cancel(false);
         }
         @Override public boolean cancel(boolean mayInterruptIfRunning){return cancelBeforeStart();}
     }
+    public Status cachedStatus(){return status;}
     public Ticket submit(Command command) {
         Objects.requireNonNull(command);
         Ticket result = new Ticket();
@@ -250,15 +252,20 @@ public final class CoreService implements AutoCloseable {
             retryObservation("HDMI discovery uncertain",s);return;
         }
         if(s.displayKnown())hdmi.failedReads=0;
-        // A disconnected display cannot establish an EDID profile. Revalidate once on attach.
-        if(!displayPrepared&&s.systemReady()&&s.unlocked()&&s.dependencyReady()&&s.displayKnown()
-            &&(s.hdmi()==null||s.frontend()==Frontend.EMPTY||s.frontend()==Frontend.STAGE||s.frontend()==Frontend.DECK)){
-            displayPrepared=s.hdmi()!=null;
-            try{
-                vendorModeArmed=platform.prepareDisplay(s);
-                if(vendorModeArmed)log("vendor HDMI hotplug mode armed; actual output verified separately");
-                if(s.hdmi()==null)displayPrepared=vendorModeArmed;
-            }catch(Exception e){log("vendor HDMI mode unavailable; retaining standard fallback");}
+        // A disconnected display cannot establish EDID identity. Try once per observed session,
+        // and always revalidate on attach even if an existing property matched while disconnected.
+        String prepareKey=s.displayKnown()?(s.hdmi()==null?"":s.hdmi().sessionKey()):null;
+        if(prepareKey!=null&&(!displayPrepared||!Objects.equals(preparedKey,prepareKey))){
+            if(s.systemReady()&&s.unlocked()&&s.dependencyReady()
+                &&(s.hdmi()==null||s.frontend()==Frontend.EMPTY||s.frontend()==Frontend.STAGE||s.frontend()==Frontend.DECK)){
+                displayPrepared=true;preparedKey=prepareKey;vendorModeArmed=false;
+                try{
+                    vendorModeArmed=platform.prepareDisplay(s);
+                    if(vendorModeArmed)log("vendor HDMI hotplug mode armed; actual output verified separately");
+                }catch(Exception e){log("vendor HDMI mode unavailable; retaining standard fallback");}
+            }else if(!Objects.equals(preparedKey,prepareKey)){
+                displayPrepared=false;vendorModeArmed=false;
+            }
         }
         boolean inputBlocked=false;
         if (s.displayKnown() && s.systemReady() && s.unlocked() && s.dependencyReady()) {

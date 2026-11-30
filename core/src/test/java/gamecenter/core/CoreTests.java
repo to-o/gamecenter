@@ -468,9 +468,9 @@ public final class CoreTests {
             cmd(c,START);check(prepareCalls.get()==1,"manual start pre-arms before HDMI");
             vendor.snapshot=snap(physical4k,Frontend.EMPTY,Input.NONE,false);
             c.onObservationChanged();awaitState(c,State.READY,3000);
-            check(vendor.calls.get()==2&&prepareCalls.get()==1,"vendor hotplug fallback launches then resizes once");
+            check(vendor.calls.get()==2&&prepareCalls.get()==2,"vendor attach revalidated then launcher and logical fallback");
             for(int i=0;i<10;i++)c.onObservationChanged();
-            cmd(c,STATUS);check(prepareCalls.get()==1,"no vendor property rewrite on callbacks");
+            cmd(c,STATUS);check(prepareCalls.get()==2,"no vendor property rewrite on unchanged session callbacks");
             cmd(c,STOP);check(restoreCalls.get()==1,"manual stop restores owned vendor mode");
         }
         Fake hdmiCleanupFailure=new Fake(snap(null,Frontend.EMPTY,Input.NONE,false)){
@@ -512,6 +512,7 @@ public final class CoreTests {
         try(CoreService c=new CoreService(delayed,80)){
             var running=c.submit(START);
             check(entered.await(1,TimeUnit.SECONDS)&&!running.cancelBeforeStart(),"running operation cannot claim cancellation");
+            check(c.cachedStatus()!=null,"cached status available while observation blocked");
             var queued=c.submit(STOP);
             check(queued.cancelBeforeStart()&&queued.isCancelled(),"queued operation cancelled before execution");
             release.countDown();running.get(3,TimeUnit.SECONDS);

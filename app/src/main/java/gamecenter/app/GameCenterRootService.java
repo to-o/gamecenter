@@ -79,7 +79,7 @@ public final class GameCenterRootService extends RootService {
             }
             boolean mutating=command!=CoreService.Command.STATUS;
             long id=0;
-            CoreService.Ticket ticket;
+            CoreService.Ticket ticket=null;
             if(mutating){
                 if(!mutationInFlight.compareAndSet(false,true)){
                     Task t=lastTask;return taskError(t.id(),"RUNNING_UNCONFIRMED","previous operation still running");
@@ -87,11 +87,12 @@ public final class GameCenterRootService extends RootService {
                 id=taskSequence.incrementAndGet();lastTask=new Task(id,"QUEUED_OR_RUNNING");
                 if(command==CoreService.Command.STOP||command==CoreService.Command.RECOVER_INPUT)home.close();
                 ticket=track(core.submit(command),id,command);
-            }else{
-                if(refresh)core.onObservationChanged();
+            }else if(refresh&&!mutationInFlight.get()){
+                core.onObservationChanged();
                 ticket=core.submit(command);
             }
-            CoreService.Status state = await(ticket,id);
+            // A cache read must not queue behind a long privileged operation.
+            CoreService.Status state = ticket==null?core.cachedStatus():await(ticket,id);
             Bundle b = platform.diagnostics();
             CoreIdentity.put(b);
             Task t=lastTask;b.putLong("taskId",t.id());b.putString("taskState",t.state());
