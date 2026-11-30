@@ -1,4 +1,4 @@
 {
-  "version": "0.4.2-candidate",
-  "reason": "Remove global mode and experimental build; keep per-operation guards"
+  "version": "0.4.3-candidate",
+  "reason": "Lifecycle split, explicit offline stop and resilient HDMI sessions"
 }

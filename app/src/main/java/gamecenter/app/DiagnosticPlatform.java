@@ -28,6 +28,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     private boolean progress;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile Runnable changed;
+    private volatile java.util.function.IntConsumer removed;
     private volatile Bundle latest = new Bundle();
     DiagnosticPlatform(Context context) {
         this.context = context;
@@ -35,8 +36,8 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         inputs = context.getSystemService(InputManager.class);
         router = inputs == null ? null : new InputRouter(new AndroidInputBackend(inputs),new AndroidRouteJournal(context));
     }
-    void register(Runnable callback) {
-        changed = callback;
+    void register(Runnable callback,java.util.function.IntConsumer removal) {
+        changed = callback;removed=removal;
         if(displays!=null) displays.registerDisplayListener(this,handler);
         if(inputs!=null) inputs.registerInputDeviceListener(this,handler);
     }
@@ -46,13 +47,13 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         handler.postDelayed(dispatch,500);
     }
     @Override public void onDisplayAdded(int id) { notifyChange(); }
-    @Override public void onDisplayRemoved(int id) { notifyChange(); }
+    @Override public void onDisplayRemoved(int id) {var cb=removed;if(cb!=null)cb.accept(id);notifyChange();}
     @Override public void onDisplayChanged(int id) { notifyChange(); }
     @Override public void onInputDeviceAdded(int id) { notifyChange(); }
     @Override public void onInputDeviceRemoved(int id) { notifyChange(); }
     @Override public void onInputDeviceChanged(int id) { notifyChange(); }
     @Override public void close() {
-        changed=null;
+        changed=null;removed=null;
         handler.removeCallbacks(dispatch);
         if(displays!=null)displays.unregisterDisplayListener(this);
         if(inputs!=null)inputs.unregisterInputDeviceListener(this);
@@ -72,6 +73,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         return result;
     }
     Bundle diagnostics() { return new Bundle(latest); }
+    @Override public boolean runRequested(){return new StartupPolicy(context).read().run();}
     @Override public CorePolicy.Snapshot observe() {
         Bundle b=new Bundle();
         b.putInt("rootUid",Process.myUid());

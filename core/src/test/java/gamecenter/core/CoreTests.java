@@ -75,8 +75,8 @@ public final class CoreTests {
             Action.BIND_INPUT,"gamepad reconnect during game");
         decision(snap(HD,Frontend.DECK,Input.CONFLICT,true),true,false,State.DEGRADED,
             Action.NONE,"never overwrite conflicting association");
-        decision(snap(HD,Frontend.DECK,Input.VERIFIED,false),true,false,State.DEGRADED,
-            Action.NONE,"focus not verified");
+        decision(snap(HD,Frontend.DECK,Input.VERIFIED,false),true,false,State.READY,
+            Action.NONE,"cover focus does not degrade ready deck");
         decision(snap(HD,Frontend.DECK,Input.VERIFIED,false),true,true,State.CONFIGURING,
             Action.RESTORE_FOCUS,"explicit focus repair");
         decision(snap(HD,Frontend.DECK,Input.VERIFIED,true),true,false,State.READY,
@@ -310,6 +310,46 @@ public final class CoreTests {
         try(CoreService c=new CoreService(protectedHome,80)){
             cmd(c,START);c.onExternalHome(HD.id());Thread.sleep(450);
             check(protectedHome.calls.get()==0,"unclassified foreground protected from Home");
+        }
+        // Test stop intent changes independently of UI attachment.
+        java.util.concurrent.atomic.AtomicBoolean permitted=new java.util.concurrent.atomic.AtomicBoolean(true);
+        Fake revocable=new Fake(snap(HD,Frontend.DECK,Input.NONE,true)){
+            @Override public boolean runRequested(){return permitted.get();}
+        };
+        try(CoreService cc=new CoreService(revocable,80)){
+            check(cmd(cc,START).lifecycle()==CoreService.Lifecycle.RUNNING,"lifecycle independent of business");
+            permitted.set(false);cc.onObservationChanged();
+            check(cmd(cc,STATUS).lifecycle()==CoreService.Lifecycle.STOPPED,"revoked run intent stops dispatch");
+        }
+        Fake rapid=new Fake(snap(HD,Frontend.DECK,Input.NONE,true));
+        try(CoreService cc=new CoreService(rapid,80)){
+            cmd(cc,START);cc.onDisplayRemoved(HD.id());rapid.snapshot=snap(HD,Frontend.EMPTY,Input.NONE,false);
+            cc.onObservationChanged();cmd(cc,STATUS);
+            check(rapid.calls.get()==1,"rapid same-id reconnect re-arms launcher");
+            cmd(cc,STOP);
+        }
+        Fake blocked=new Fake(snap(HD,Frontend.EMPTY,Input.NEEDS_BIND,false)){
+            @Override public CoreService.Cleanup cleanupInput(boolean staleOnly){return CoreService.Cleanup.BLOCKED;}
+            @Override public void perform(Action action,Snapshot expected){
+                if(action!=Action.RESTORE_LAUNCHER)throw new AssertionError("blocked input must never bind");
+                calls.incrementAndGet();snapshot=snap(HD,Frontend.DECK,Input.NEEDS_BIND,false);
+            }
+        };
+        try(CoreService cc=new CoreService(blocked,80)){
+            cmd(cc,START);awaitState(cc,State.DEGRADED,1000);
+            check(blocked.calls.get()==1&&cmd(cc,STATUS).lifecycle()==CoreService.Lifecycle.RUNNING,"input cleanup failure does not block launcher");
+            check(cmd(cc,STOP).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED,"incomplete stop separate from running");
+        }
+        Fake transientRead=new Fake(new Snapshot(true,true,true,false,null,Frontend.UNKNOWN,Input.UNKNOWN,false,false)){
+            @Override public void perform(Action action,Snapshot expected){
+                calls.incrementAndGet();snapshot=snap(HD,Frontend.DECK,Input.NONE,true);
+            }
+        };
+        try(CoreService cc=new CoreService(transientRead,80)){
+            check(cmd(cc,START).state()==State.RECOVERING,"unknown HDMI schedules bounded observation");
+            transientRead.snapshot=snap(HD,Frontend.EMPTY,Input.NONE,false);
+            awaitState(cc,State.READY,2000);
+            check(transientRead.calls.get()==1,"transient discovery recovers without new callback");
         }
         InputRouterTests.run();
         passed+=InputRouterTests.passed;

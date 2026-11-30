@@ -13,6 +13,7 @@ public final class CoreService implements AutoCloseable {
     public enum Cleanup { NONE, CHANGED, BLOCKED }
     public interface Platform {
         Snapshot observe() throws Exception;
+        default boolean runRequested() { return true; }
         default boolean verifiedProgress(Action action) { return false; }
         default Cleanup cleanupInput(boolean staleOnly) throws Exception { return Cleanup.NONE; }
         default Cleanup recoverInput() throws Exception {return Cleanup.BLOCKED;}
@@ -25,8 +26,9 @@ public final class CoreService implements AutoCloseable {
         void perform(Action action, Snapshot expected) throws Exception;
     }
     public enum Command { START, STOP, RESTART, REPAIR, STATUS, RECOVER_INPUT, REPAIR_ENV }
+    public enum Lifecycle { STOPPED, RUNNING, CLEANUP_REQUIRED }
     public record Status(State state, String reason, Snapshot observation, Action pending,
-                         int attempts, long generation) {}
+                         int attempts, long generation, Lifecycle lifecycle) {}
     private final Platform platform;
     private final ScheduledThreadPoolExecutor queue = new ScheduledThreadPoolExecutor(1);
     private final ArrayDeque<String> eventLog=new ArrayDeque<>();
@@ -42,9 +44,10 @@ public final class CoreService implements AutoCloseable {
     private volatile boolean closed;
     private boolean active, automaticLauncher, manualFocus, manualManagement;
     private String session;
-    private int uncertainReads;
+    private int uncertainReads, failedReads;
+    private int sessionDisplay=-1;
     private volatile long generation;
-    private Status status = new Status(State.STOPPED, "not started", null, Action.NONE, 0, 0);
+    private Status status = new Status(State.STOPPED, "not started", null, Action.NONE, 0, 0, Lifecycle.STOPPED);
 
     public CoreService(Platform platform) { this(platform, 1000); }
     CoreService(Platform platform, long retryMillis) {
@@ -65,10 +68,7 @@ public final class CoreService implements AutoCloseable {
                             if (!active) { active = true; reset(); reconcile(); }
                         }
                         case STOP -> {
-                            active = false; reset();
-                            Cleanup cleanup = cleanup(false);
-                            if (cleanup == Cleanup.NONE) set(State.STOPPED, "user stopped", null, Action.NONE, 0);
-                            else set(State.DEGRADED, "stopped dispatch; input cleanup incomplete", null, Action.NONE, 0);
+                            stopDispatch();
                         }
                         case RESTART -> {
                             // Logical restart only. Process restart is a separate manual control operation.
@@ -76,14 +76,14 @@ public final class CoreService implements AutoCloseable {
                         }
                         case REPAIR -> {
                             if (active) {
-                                cancelRetry(); attempts.clear(); uncertainReads=0;
+                                cancelRetry(); attempts.clear(); uncertainReads=0;failedReads=0;
                                 automaticLauncher = true; manualFocus = true; manualManagement = true;
                                 reconcile();
                             }
                         }
                         case REPAIR_ENV -> {
                             if(active){
-                                cancelRetry();attempts.clear();uncertainReads=0;
+                                cancelRetry();attempts.clear();uncertainReads=0;failedReads=0;
                                 automaticLauncher=true;manualFocus=false;manualManagement=false;
                                 reconcile();
                             }
@@ -117,6 +117,22 @@ public final class CoreService implements AutoCloseable {
             });
         } catch (RejectedExecutionException e) { changeQueued.set(false); }
     }
+    /** Preserve removal even when the debounced add observes the same logical ID again. */
+    public void onDisplayRemoved(int id) {
+        if(closed||id<=0)return;
+        try {queue.execute(()->{
+            if(active&&id==sessionDisplay){
+                reset();
+                log("HDMI session removed");
+            }
+        });}catch(RejectedExecutionException ignored){}
+    }
+    private void stopDispatch() {
+        active=false;reset();
+        Cleanup result=cleanup(false);
+        if(result==Cleanup.NONE)set(State.STOPPED,"user stopped",null,Action.NONE,0);
+        else set(State.DEGRADED,"stopped dispatch; input cleanup incomplete",null,Action.NONE,0);
+    }
     private final AtomicBoolean homeQueued=new AtomicBoolean();
     /** Only the known external game session may be returned to Jarn; no game termination. */
     public void onExternalHome(int displayId) {
@@ -125,7 +141,7 @@ public final class CoreService implements AutoCloseable {
         try {
             queue.schedule(()->{
                 homeQueued.set(false);
-                if(!active||closed||eventGeneration!=generation)return;
+                if(!active||closed||eventGeneration!=generation||!platform.runRequested())return;
                 try {
                     Snapshot s=platform.observe();
                     if(!s.systemReady()||!s.unlocked()||!s.dependencyReady()||!s.displayKnown()
@@ -139,7 +155,7 @@ public final class CoreService implements AutoCloseable {
         } catch(RejectedExecutionException e){homeQueued.set(false);}
     }
     private void reset() {
-        cancelRetry(); attempts.clear(); session = null; uncertainReads=0;
+        cancelRetry(); attempts.clear(); session = null; sessionDisplay=-1; uncertainReads=0;failedReads=0;
         automaticLauncher = false; manualFocus = false; manualManagement = false; generation++;
     }
     private void cancelRetry() {
@@ -154,17 +170,21 @@ public final class CoreService implements AutoCloseable {
     }
     private void reconcile() {
         if (!active || closed) return;
+        if(!platform.runRequested()){stopDispatch();return;}
         Snapshot s;
         try { s = Objects.requireNonNull(platform.observe()); }
         catch (Exception e) {
-            cancelRetry();
-            set(State.DEGRADED, "observation failed", null, Action.NONE, 0);
-            return;
+            retryObservation("observation failed",null);return;
         }
+        if(!s.displayKnown()&&s.systemReady()&&s.unlocked()&&s.dependencyReady()){
+            retryObservation("HDMI discovery uncertain",s);return;
+        }
+        if(s.displayKnown())failedReads=0;
+        boolean inputBlocked=false;
         if (s.displayKnown() && s.systemReady() && s.unlocked() && s.dependencyReady()) {
             Cleanup cleanup = cleanup(true);
             if (cleanup == Cleanup.BLOCKED) {
-                cancelRetry(); set(State.DEGRADED, "input cleanup uncertain; manual recovery required", s, Action.NONE, 0); return;
+                inputBlocked=true;
             }
             if (cleanup == Cleanup.CHANGED) {
                 set(State.CONFIGURING, "released stale input; awaiting readback", s, Action.NONE, 0);
@@ -175,7 +195,7 @@ public final class CoreService implements AutoCloseable {
             String current = s.hdmi() == null ? null : s.hdmi().sessionKey();
             if (!Objects.equals(session, current)) {
                 cancelRetry(); attempts.clear();
-                session = current; generation++; uncertainReads=0;
+                session = current; sessionDisplay=s.hdmi()==null?-1:s.hdmi().id(); generation++; uncertainReads=0;
                 automaticLauncher = current != null; manualFocus = false; manualManagement = false;
             }
         }
@@ -198,6 +218,10 @@ public final class CoreService implements AutoCloseable {
         if (s.input() == Input.VERIFIED || s.input() == Input.NONE) attempts.remove(Action.BIND_INPUT);
         if (s.focusKnown() && s.externalFocus()) attempts.remove(Action.RESTORE_FOCUS);
         Decision d = CorePolicy.evaluate(s, active, automaticLauncher, manualFocus, manualManagement);
+        // An uncertain route blocks input writes, not safe launcher restoration.
+        if(inputBlocked&&d.action()!=Action.RESTORE_LAUNCHER){
+            cancelRetry();set(State.DEGRADED,"input cleanup uncertain; manual recovery required",s,Action.NONE,0);return;
+        }
         if (d.action() == Action.NONE) {
             cancelRetry(); set(d.state(), d.reason(), s, Action.NONE, 0); return;
         }
@@ -222,6 +246,11 @@ public final class CoreService implements AutoCloseable {
         // A successful call is not proof of success. Always re-observe on the next cycle.
         scheduleRetry();
     }
+    private void retryObservation(String reason,Snapshot s){
+        if(failedReads>=3){cancelRetry();set(State.DEGRADED,reason,s,Action.NONE,failedReads);return;}
+        if(retry==null||retry.isDone()){failedReads++;scheduleRetry();}
+        set(State.RECOVERING,reason,s,Action.NONE,failedReads);
+    }
     private Cleanup cleanup(boolean staleOnly) {
         try { return platform.cleanupInput(staleOnly); }
         catch (Exception e) { return Cleanup.BLOCKED; }
@@ -229,7 +258,7 @@ public final class CoreService implements AutoCloseable {
     private void set(State state, String reason, Snapshot s, Action action, int count) {
         if(status.state()!=state || !status.reason().equals(reason) || status.pending()!=action || status.attempts()!=count)
             log(state+" / "+reason+" / "+action+" / attempt="+count);
-        status = new Status(state, reason, s, action, count, generation);
+        status = new Status(state, reason, s, action, count, generation,active?Lifecycle.RUNNING:state==State.STOPPED?Lifecycle.STOPPED:Lifecycle.CLEANUP_REQUIRED);
     }
     @Override public void close() {
         closed = true;

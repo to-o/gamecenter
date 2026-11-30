@@ -23,7 +23,7 @@ public final class GameCenterRootService extends RootService {
         platform = new DiagnosticPlatform(this);
         core = new CoreService(platform);
         home = new HomeObserver(core::onExternalHome);
-        platform.register(core::onObservationChanged);
+        platform.register(core::onObservationChanged,core::onDisplayRemoved);
     }
     private void authorize() {
         if (Binder.getCallingUid() != allowedUid) throw new SecurityException("Unauthorized caller");
@@ -40,8 +40,11 @@ public final class GameCenterRootService extends RootService {
             if (command == CoreService.Command.STATUS && refresh) core.onObservationChanged();
             CoreService.Status state = core.submit(command).get(16, TimeUnit.SECONDS);
             if ((command == CoreService.Command.START || command == CoreService.Command.RESTART || command == CoreService.Command.REPAIR || command == CoreService.Command.REPAIR_ENV)
-                && new StartupPolicy(this).read().run()) home.start();
+                && state.lifecycle()==CoreService.Lifecycle.RUNNING && new StartupPolicy(this).read().run()) home.start();
+            if(state.lifecycle()!=CoreService.Lifecycle.RUNNING)home.close();
             Bundle b = platform.diagnostics();
+            b.putInt("pid",Process.myPid());b.putInt("rootUid",Process.myUid());
+            b.putString("lifecycle",state.lifecycle().name());
             b.putBoolean("homeObserver",home.running());
             b.putString("state", state.state().name());
             b.putString("reason", state.reason());

@@ -114,7 +114,7 @@ final class ControlCenterView extends LinearLayout {
         dev.addView(text("游戏手柄",compact?14:16,PURPLE,true));pads=text("尚未读取",compact?13:15,WHITE,false);dev.addView(pads);
         LinearLayout logPage=pages.get("logs"),diag=panel("系统诊断","最后一次已确认的服务观测",CYAN);logPage.addView(diag);
         detailRows=vertical();diag.addView(detailRows);
-        String[][] labels={{"process","Root 进程"},{"mode","运行模式"},{"state","核心状态"},{"userUnlocked","用户解锁"},{"route","输入路由"},{"frontend","外屏前台"},{"focus","显示焦点"},{"pending","待执行"},{"home","Home 事件源"},{"owned","本进程绑定"},{"unresolved","待核对记录"},{"error","检测异常"}};
+        String[][] labels={{"process","Root 进程"},{"mode","运行模式"},{"lifecycle","核心生命周期"},{"state","业务状态"},{"userUnlocked","用户解锁"},{"route","输入路由"},{"frontend","外屏前台"},{"focus","显示焦点"},{"pending","待执行"},{"home","Home 事件源"},{"owned","本进程绑定"},{"unresolved","待核对记录"},{"error","检测异常"}};
         for(String[] label:labels){
             LinearLayout row=horizontal();row.setPadding(0,dp(compact?5:8),0,dp(compact?5:8));TextView k=text(label[1],compact?12:14,MUTED,false),v=text("—",compact?12:14,WHITE,true);
             row.addView(k,new LayoutParams(0,-2,1));v.setGravity(Gravity.END);row.addView(v,new LayoutParams(0,-2,1));detailRows.addView(row);fields.put(label[0],v);
@@ -242,9 +242,10 @@ final class ControlCenterView extends LinearLayout {
     }
     private void redraw(){
         String stateNow=get("state","");
+        String life=get("lifecycle","");
         if(mainStart!=null)mainStart.setContentDescription("一键启动或连接 Root 服务");
         if(mainRepair!=null)mainRepair.setContentDescription("一键修复游戏环境");
-        value(serviceValue,pending?"处理中":!connected?"未连接":stateNow.isEmpty()?"已连接":friendly(stateNow),pending?CYAN:stateNow.equals("READY")||stateNow.equals("GAMING")?GREEN:stateNow.equals("DEGRADED")?AMBER:connected?CYAN:MUTED);
+        value(serviceValue,pending?"处理中":!connected?"未连接":life.equals("RUNNING")?"运行中":life.equals("STOPPED")?"已停止":life.equals("CLEANUP_REQUIRED")?"待清理":"已连接",pending?CYAN:!connected?MUTED:life.equals("RUNNING")?GREEN:life.equals("CLEANUP_REQUIRED")?AMBER:CYAN);
         serviceSub.setText(data==null?(run?"曾请求运行 · 请手动连接确认":"请点击启动"):"PID "+data.getInt("pid",-1)+"  ·  UID "+data.getInt("rootUid",-1));
         boolean known=data!=null&&data.getBoolean("hdmiKnown",false);
         String hd=get("hdmi","");
@@ -261,6 +262,7 @@ final class ControlCenterView extends LinearLayout {
         String state=get("state","—");
         field("process",data==null?"—":"PID "+data.getInt("pid",-1)+" / UID "+data.getInt("rootUid",-1),WHITE);
         field("mode",data==null?"—":"正常运行",GREEN);
+        field("lifecycle",life.equals("RUNNING")?"运行中":life.equals("STOPPED")?"已停止":life.equals("CLEANUP_REQUIRED")?"待清理":"—",life.equals("RUNNING")?GREEN:life.equals("CLEANUP_REQUIRED")?AMBER:WHITE);
         field("state",state.equals("—")?"—":friendly(state)+" / "+state,state.equals("READY")||state.equals("GAMING")?GREEN:state.equals("DEGRADED")?AMBER:WHITE);
         String unlocked=get("userUnlocked","—");
         field("userUnlocked",unlocked.equals("true")?"已解锁":unlocked.equals("false")?"未解锁":unlocked,WHITE);

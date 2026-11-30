@@ -30,4 +30,6 @@ check(not any(x in sources+core for x in ("AdvancedPolicy", "WritePolicy", "Acti
 check("TRIAL_WRITES" not in sources+build+workflows and "gamecenterTrialWrites" not in build+workflows and "trial_writes" not in workflows, "one build variant")
 check("manual run and known HDMI required" in sources and "manual run required" in sources, "explicit manual run guard preserved")
 check("if(router==null||new StartupPolicy(context).read().run())" in sources and 'setPositiveButton("确认恢复"' in main, "legacy route recovery explicit and stopped")
-print("TOTAL PASS: 13")
+check("if(stopOnly){stopOnly=false;stopForRestart(false);}else query(Request.START);" in main and "else bindCore(true);" in main, "explicit offline stop binds cleanup only")
+check("persist(!stopping)" in main, "cleanup binding never grants run intent")
+print("TOTAL PASS: 15")

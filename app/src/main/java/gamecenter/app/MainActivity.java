@@ -25,7 +25,7 @@ public final class MainActivity extends Activity {
     private boolean restartPending;
     private IBinder restartBinder;
     private IBinder.DeathRecipient restartDeath;
-    private boolean requested, destroyed, busy;
+    private boolean requested, destroyed, busy, stopOnly;
     private long generation;
     private TextView output;
     private ControlCenterView dashboard;
@@ -52,13 +52,14 @@ public final class MainActivity extends Activity {
             generation++;
             busy = false;
             renderButtons();
-            query(Request.START);
+            if(stopOnly){stopOnly=false;stopForRestart(false);}else query(Request.START);
         }
         @Override public void onServiceDisconnected(ComponentName name) {
             if(destroyed||binding!=this)return;
             remote = null;
             busy = false;
             requested = false;
+            stopOnly=false;
             generation++;
             lastSnapshot=null;
             if(!restartPending) output.setText("Root 服务连接已断开；可手动重新连接。");
@@ -112,13 +113,15 @@ public final class MainActivity extends Activity {
         try { new StartupPolicy(this).write(new StartupPolicy.Value(run)); return true; }
         catch (Exception e) { output.setText("启动策略保存失败，未执行操作。"); return false; }
     }
-    private void connect() {
+    private void connect() { bindCore(false); }
+    private void bindCore(boolean stopping) {
         if (requested || restartPending) return;
-        if (!persist(true)) return;
+        if (!persist(!stopping)) return;
+        stopOnly=stopping;
         requested = true;
         generation++;
         long attempt = generation;
-        output.setText("等待 Root 授权和 Binder 连接……");
+        output.setText(stopping?"连接核心以完成停止及资源清理……":"等待 Root 授权和 Binder 连接……");
         renderButtons();
         try {
             releaseBinding();
@@ -126,6 +129,7 @@ public final class MainActivity extends Activity {
             RootService.bind(daemonIntent(), binding);
         } catch (RuntimeException e) {
             requested = false;
+            stopOnly=false;
             releaseBinding();
             persist(false);
             output.setText("连接失败：" + e.getClass().getSimpleName());
@@ -137,6 +141,7 @@ public final class MainActivity extends Activity {
                 // Retire this request and reject late callbacks; do not start an unattended core.
                 generation++;
                 requested=false;
+                stopOnly=false;
                 remote=null;
                 releaseBinding();
                 persist(false);
@@ -251,9 +256,10 @@ public final class MainActivity extends Activity {
             });
             return;
         }
-        // Offline stop only persists intent, not an unverified process termination.
-        output.setText("已保存停止意图；服务未连接，无法确认进程状态。");
-        renderButtons();
+        // Explicit Stop may bind an existing (or inert new) daemon solely for cleanup.
+        // Never send START on this path.
+        if(requested){stopOnly=true;output.setText("连接完成后执行停止；不会启动业务。");renderButtons();}
+        else bindCore(true);
     }
     private void requestRestart(IBinder binder) {
         int oldPid=lastPid;
@@ -297,7 +303,7 @@ public final class MainActivity extends Activity {
         if(old!=null)try{RootService.unbind(old);}catch(RuntimeException ignored){}
     }
     private void finishStop() {
-        generation++;
+        generation++;stopOnly=false;
         remote = null;
         busy = false;
         try {
