@@ -6,3 +6,10 @@ HDMI vendor: verified firmware/EDID profile only, 1080p60 remains default. No ar
 Testing required: core/static checks, signed build, old daemon handshake, actual PID/version restart, physical output, real foreground events and task timeout, connected/disconnected display restore, external modification conflict. No claims of hardware acceptance until tested.
 
 Follow-up: cached status is available while a privileged operation is running; attached EDID is revalidated once per physical session, including after disconnect. Disconnected profile does not claim vendor mode armed.
+
+## Device acceptance (2026-11-30)
+- PASS: signed release run 46449495563, 173 JVM checks and 29 lifecycle checks; SHA256 and original signer verified; in-place install versionCode 25, versionName 0.5.7-candidate.
+- PASS: prior root PID 12683 survived package replacement. Opened management on cover, explicitly tapped Start; UI reported mismatch and no START sent; Repair disabled. Explicit Restart completed normal cleanup and old Binder death, then new PID 23857 loaded current installed base.apk. UI confirmed READY, matching 0.5.7-candidate versions, protocol 2, build e8ca1844e6ff, task 1 COMPLETED.
+- PASS: HDMI physical 1920x1080 at 60 Hz before/after restart, existing Jarn Deck remained foreground; no game launched or terminated. No physical pads connected (input NONE). One logcat child of new daemon observed.
+- PARTIAL: existing manually-set vendor property remains 1920:1080:60:5, no owned display journal observed. No new property/override write or rollback exercised, no hotplug during test. Hardware task-stack transitions, physical controller, timeout during actual operation and resource rollback NOT TESTED.
+- Thermal snapshot after restart skin 44.4 C, battery 41.9 C, system status 3. No thermal modifications. Independent cover power excluded. Screenshots retained locally only: gc057-handshake.png, gc057-restart.png, gc057-identity.png.
