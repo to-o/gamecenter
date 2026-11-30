@@ -52,7 +52,8 @@ public final class CoreService implements AutoCloseable {
         ScheduledFuture<?> retry;
         boolean automaticLauncher,manualFocus,manualManagement;
         String identity;
-        int uncertainReads,failedReads,display=-1;
+        int uncertainReads,failedReads,display=-1,modeReads;
+        boolean modeDone;
     }
     private final HdmiSession hdmi=new HdmiSession();
     private final long retryMillis;
@@ -89,14 +90,14 @@ public final class CoreService implements AutoCloseable {
                         case REPAIR -> {
                             if (active) {
                                 cancelRetry(); hdmi.attempts.clear(); hdmi.uncertainReads=0;hdmi.failedReads=0;
-                                hdmi.automaticLauncher = true; hdmi.manualFocus = true; hdmi.manualManagement = true;
+                                hdmi.automaticLauncher = true; hdmi.manualFocus = true; hdmi.manualManagement = true; hdmi.modeDone=false;hdmi.modeReads=0;
                                 reconcile();
                             }
                         }
                         case REPAIR_ENV -> {
                             if(active){
                                 cancelRetry();hdmi.attempts.clear();hdmi.uncertainReads=0;hdmi.failedReads=0;
-                                hdmi.automaticLauncher=true;hdmi.manualFocus=false;hdmi.manualManagement=false;
+                                hdmi.automaticLauncher=true;hdmi.manualFocus=false;hdmi.manualManagement=false;hdmi.modeDone=false;hdmi.modeReads=0;
                                 reconcile();
                             }
                         }
@@ -194,7 +195,7 @@ public final class CoreService implements AutoCloseable {
     }
     private void reset() {
         cancelRetry(); hdmi.attempts.clear(); hdmi.identity = null; hdmi.display=-1; hdmi.uncertainReads=0;hdmi.failedReads=0;
-        hdmi.automaticLauncher = false; hdmi.manualFocus = false; hdmi.manualManagement = false; generation++;
+        hdmi.automaticLauncher = false; hdmi.manualFocus = false; hdmi.manualManagement = false; hdmi.modeDone=false;hdmi.modeReads=0;generation++;
     }
     private void cancelRetry() {
         if (hdmi.retry != null) { hdmi.retry.cancel(false); hdmi.retry = null; }
@@ -234,7 +235,7 @@ public final class CoreService implements AutoCloseable {
             if (!Objects.equals(hdmi.identity, current)) {
                 cancelRetry(); hdmi.attempts.clear();
                 hdmi.identity = current; hdmi.display=s.hdmi()==null?-1:s.hdmi().id(); generation++; hdmi.uncertainReads=0;
-                hdmi.automaticLauncher = current != null; hdmi.manualFocus = false; hdmi.manualManagement = false;
+                hdmi.automaticLauncher = current != null; hdmi.manualFocus = false; hdmi.manualManagement = false; hdmi.modeDone=false;hdmi.modeReads=0;
             }
         }
         // Hotplug may arrive before the activity section settles. Never act on UNKNOWN.
@@ -255,6 +256,31 @@ public final class CoreService implements AutoCloseable {
         if (s.frontend() == Frontend.DECK) hdmi.attempts.remove(Action.RESTORE_LAUNCHER);
         if (s.input() == Input.VERIFIED || s.input() == Input.NONE) hdmi.attempts.remove(Action.BIND_INPUT);
         if (s.focusKnown() && s.externalFocus()) hdmi.attempts.remove(Action.RESTORE_FOCUS);
+        // One preference submission per session, with bounded readback before launcher.
+        // Never change the mode over a game/unknown application. A failed preference
+        // must not consume the launcher's separate retry budget or prevent its fallback.
+        if(!hdmi.modeDone&&s.systemReady()&&s.unlocked()&&s.dependencyReady()&&s.displayKnown()&&s.hdmi()!=null
+            &&s.frontend()!=Frontend.UNKNOWN){
+            if(s.hdmi().physical1080p60()){
+                hdmi.modeDone=true;log("physical HDMI 1080p60 confirmed");
+            }else if(!physicalModeEligible(s)){
+                hdmi.modeDone=true;log("physical HDMI preference unavailable or foreground protected");
+            }else if(hdmi.retry!=null&&!hdmi.retry.isDone()){
+                set(State.CONFIGURING,"awaiting physical HDMI readback",s,Action.PREFER_HDMI_MODE,hdmi.modeReads);return;
+            }else if(hdmi.modeReads==0){
+                hdmi.modeReads=1;
+                set(State.CONFIGURING,"requesting physical HDMI 1080p60",s,Action.PREFER_HDMI_MODE,1);
+                try{platform.perform(Action.PREFER_HDMI_MODE,s);}
+                catch(Exception e){log("physical HDMI preference failed; checking fallback");}
+                scheduleRetry();return;
+            }else if(hdmi.modeReads<3){
+                hdmi.modeReads++;
+                set(State.CONFIGURING,"awaiting physical HDMI readback",s,Action.PREFER_HDMI_MODE,hdmi.modeReads);
+                scheduleRetry();return;
+            }else{
+                hdmi.modeDone=true;log("physical HDMI 1080p60 unconfirmed; retaining logical fallback");
+            }
+        }
         Decision d = CorePolicy.evaluate(s, active, hdmi.automaticLauncher, hdmi.manualFocus, hdmi.manualManagement);
         // Input ownership uncertainty must not prevent independently verified launcher
         // restoration or the Deck-only logical resolution policy.

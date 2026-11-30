@@ -1,6 +1,8 @@
 package gamecenter.app;
 
 import android.os.Process;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
 import gamecenter.core.CorePolicy;
 import gamecenter.core.SystemObservation;
 import java.io.ByteArrayOutputStream;
@@ -12,6 +14,51 @@ import java.util.concurrent.TimeUnit;
 final class ExternalDisplayActions {
     private static final String STAGE="jr.brian.home/jr.brian.jarnfe.shell.JarnStageActivity";
     private ExternalDisplayActions() {}
+    static float preferredRate(Display d){
+        float best=0;
+        for(Display.Mode m:d.getSupportedModes()){
+            float rate=m.getRefreshRate();
+            if(m.getPhysicalWidth()==1920&&m.getPhysicalHeight()==1080&&CorePolicy.near60(rate)
+                &&(best==0||Math.abs(rate-60f)<Math.abs(best-60f)))best=rate;
+        }
+        return best;
+    }
+    static void preferPhysicalMode(DisplayManager manager,CorePolicy.Snapshot expected) throws Exception {
+        if(Process.myUid()!=0||manager==null||!CorePolicy.physicalModeEligible(expected))
+            throw new SecurityException("physical mode precondition");
+        var target=new SystemObservation.Hdmi(expected.hdmi().id(),expected.hdmi().uniqueId());
+        String d=Integer.toString(target.id());
+        var identity=new SystemObservation.Displays(true,target);
+        if(!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
+            ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),expected.frontend()))
+            throw new IllegalStateException("HDMI or activity changed");
+        Display display=manager.getDisplay(target.id());
+        if(display==null||!display.isValid())throw new IllegalStateException("HDMI disappeared");
+        float rate=preferredRate(display);
+        if(!CorePolicy.near60(rate))throw new IllegalStateException("1080p60 not advertised");
+        Display.Mode mode=display.getMode();
+        if(mode.getPhysicalWidth()==1920&&mode.getPhysicalHeight()==1080&&CorePolicy.near60(mode.getRefreshRate()))return;
+        // Explicit per-display preference only. Existing matching preference is not rewritten
+        // on logical-ID re-enumeration. Android persists the user preference for this display.
+        String prior=run("/system/bin/cmd","display","get-user-preferred-display-mode",d).trim();
+        String prefix="User preferred display mode: ";
+        if(!prior.startsWith(prefix))throw new IllegalStateException("preferred mode query unavailable");
+        String value=prior.substring(prefix.length()).trim();
+        if(!value.equals("null")){
+            String[] parts=value.split("\\s+");
+            if(parts.length!=3)throw new IllegalStateException("preferred mode unknown");
+            int width=Integer.parseInt(parts[0]),height=Integer.parseInt(parts[1]);
+            float hz=Float.parseFloat(parts[2]);
+            if(width==1920&&height==1080&&CorePolicy.near60(hz))return;
+        }
+        if(!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
+            ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),expected.frontend()))
+            throw new IllegalStateException("physical mode target changed");
+        Display fresh=manager.getDisplay(target.id());
+        if(fresh==null||!fresh.isValid()||Float.compare(rate,preferredRate(fresh))!=0)
+            throw new IllegalStateException("supported mode changed");
+        run("/system/bin/cmd","display","set-user-preferred-display-mode","1920","1080",Float.toString(rate),d);
+    }
     static void perform(CorePolicy.Action action,CorePolicy.Snapshot expected) throws Exception {
         if(Process.myUid()!=0||expected.hdmi()==null||!expected.unlocked())
             throw new SecurityException("root and unlocked HDMI required");
@@ -26,7 +73,7 @@ final class ExternalDisplayActions {
         String d=Integer.toString(id);
         switch(action) {
             case APPLY_DISPLAY -> {
-                if(!expected.hdmi().uhd()||expected.hdmi().displayReady()
+                if(expected.hdmi().displayReady()
                     ||front!=CorePolicy.Frontend.DECK)throw new IllegalStateException("display policy precondition");
                 run("/system/bin/wm","size","1920x1080","-d",d);
             }
@@ -99,7 +146,7 @@ final class ExternalDisplayActions {
             throw new IllegalStateException("HDMI changed");
         run("/system/bin/am","start","-W","--display",Integer.toString(displayId),"--windowingMode","1","-n",STAGE);
     }
-    private static void run(String... args) throws Exception {
+    private static String run(String... args) throws Exception {
         String[] command=new String[args.length+2];
         command[0]="/system/bin/timeout";command[1]="5";
         System.arraycopy(args,0,command,2,args.length);
@@ -115,6 +162,7 @@ final class ExternalDisplayActions {
             String result=out.toString(StandardCharsets.UTF_8.name());
             if(result.contains("Error:")||result.contains("Exception")||result.contains("Permission Denial"))
                 throw new IllegalStateException("system operation rejected");
+            return result;
         }finally{p.destroyForcibly();}
     }
 }

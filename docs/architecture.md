@@ -203,3 +203,7 @@ All four remote rows retain 48dp targets and compact vertical margins. Successfu
 ## 0.5.2 HDMI 会话恢复修订
 
 HDMI 空任务或已确认 Stage 恢复期间，从完整 ActivityTaskManager per-display history 定位用户 0 的单 Activity Jarn 根任务，优先迁移残留 Stage、再迁移 Deck；无残留时才启动 Stage，Stage 已在 HDMI 时才允许 X 切换。拒绝混合、重复、截断、其他外接屏或未知目标，迁移前重新验证物理身份、前台与任务计划，仍使用同一串行队列和有限重试。逻辑尺寸采用 DisplayInfo override/base 读回，物理模式不变；独立确认的 Deck 分辨率操作不因输入清理不确定而阻塞。真实游戏不迁移，不改系统全局设置。
+
+## 0.5.3 HDMI physical-mode-first
+
+在新 HDMI 会话或显式修复中，枚举实际支持模式，若存在 1920×1080 59.9–60.1Hz 且当前未达到目标，先通过 `cmd display set-user-preferred-display-mode WIDTH HEIGHT REFRESH DISPLAY_ID` 提交一次单显示器首选模式（Android 按显示器持久化）。读取实际 Display.Mode 验证，不将首选值误报为生效。有限读回后无论模式请求被拒绝或忽略，恢复原 Jarn/1080p 逻辑策略；不重复写入相同偏好。仅确认目标 HDMI 无其他应用或游戏任务时允许切换，所有动作串行执行。Android 初次链路协商仍可能短暂使用 EDID 默认模式；不保证厂商接受首选模式。尚未真机验收。

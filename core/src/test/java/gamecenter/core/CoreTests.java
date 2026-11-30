@@ -419,6 +419,39 @@ public final class CoreTests {
             check(migrateThenResize.calls.get()==3,"hotplug stage migration then deck migration then UHD logical resize");
             cmd(c,STOP);
         }
+        Display physical4k=new Display(6,"physical-A",3840,2160,3840,2160,30,60);
+        Display physicalHd=new Display(6,"physical-A",1920,1080,1920,1080,59.94f,59.94f);
+        check(physicalHd.physical1080p60()&&physicalHd.displayReady(),"59.94 accepted as 60Hz physical mode");
+        check(physicalModeEligible(snap(physical4k,Frontend.EMPTY,Input.NONE,false)),"supported physical mode preferred before launch");
+        check(!physicalModeEligible(snap(physical4k,Frontend.GAME,Input.NONE,false)),"physical mode never changes over game");
+        check(!physicalModeEligible(snap(UHD,Frontend.EMPTY,Input.NONE,false)),"no advertised 1080p60 means no physical request");
+        check(SystemObservation.safePhysicalModeTarget(stale,15,Frontend.EMPTY),"empty HDMI safe for mode selection");
+        check(!SystemObservation.safePhysicalModeTarget(partial.replace("    * Hist  #0: ActivityRecord{123 u0 jr.brian.home/jr.brian.jarnfe.shell.JarnStageActivity t276}","    * Hist  #0: ActivityRecord{123 u0 jr.brian.home/jr.brian.jarnfe.shell.JarnStageActivity t276}\n    * Hist  #0: ActivityRecord{999 u0 dev.eden.eden_emulator/.Game t999}"),15,Frontend.STAGE),"hidden game blocks mode selection");
+        Fake physicalFirst=new Fake(snap(physical4k,Frontend.EMPTY,Input.NONE,false)){
+            @Override public void perform(Action a,Snapshot s){
+                int n=calls.incrementAndGet();
+                if(n==1&&a==Action.PREFER_HDMI_MODE)snapshot=snap(physicalHd,Frontend.EMPTY,Input.NONE,false);
+                else if(n==2&&a==Action.RESTORE_LAUNCHER)snapshot=snap(physicalHd,Frontend.DECK,Input.NONE,true);
+                else throw new AssertionError("physical mode must precede launch: "+a);
+            }
+        };
+        try(CoreService c=new CoreService(physicalFirst,80)){
+            cmd(c,START);awaitState(c,State.READY,3000);
+            check(physicalFirst.calls.get()==2,"verified physical mode then launcher without logical resize");cmd(c,STOP);
+        }
+        Fake physicalIgnored=new Fake(snap(physical4k,Frontend.EMPTY,Input.NONE,false)){
+            @Override public void perform(Action a,Snapshot s){
+                int n=calls.incrementAndGet();
+                if(n==1&&a==Action.PREFER_HDMI_MODE)return;
+                if(n==2&&a==Action.RESTORE_LAUNCHER)snapshot=snap(physical4k,Frontend.DECK,Input.NONE,true);
+                else if(n==3&&a==Action.APPLY_DISPLAY)snapshot=snap(new Display(6,"physical-A",3840,2160,1920,1080,30,60),Frontend.DECK,Input.NONE,true);
+                else throw new AssertionError("physical fallback failed: "+a);
+            }
+        };
+        try(CoreService c=new CoreService(physicalIgnored,80)){
+            cmd(c,START);awaitState(c,State.READY,3000);
+            check(physicalIgnored.calls.get()==3,"ignored physical preference bounded then logical fallback");cmd(c,STOP);
+        }
         System.out.println("TOTAL PASS: "+passed);
     }
 }

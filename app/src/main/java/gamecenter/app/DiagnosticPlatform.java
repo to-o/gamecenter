@@ -94,9 +94,11 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
                 var size=SystemObservation.logicalSize(displayDump,target.target());
                 if(size==null)throw new IllegalStateException("HDMI logical size uncertain");
                 hdmi=new CorePolicy.Display(d.getDisplayId(),target.target().uniqueId(),
-                    m.getPhysicalWidth(),m.getPhysicalHeight(),size.width(),size.height());
+                    m.getPhysicalWidth(),m.getPhysicalHeight(),size.width(),size.height(),m.getRefreshRate(),ExternalDisplayActions.preferredRate(d));
                 b.putString("hdmi",d.getDisplayId()+" / "+size.width()+"x"+size.height());
                 b.putFloat("refreshHz",m.getRefreshRate());
+                b.putString("physicalHdmi",m.getPhysicalWidth()+"x"+m.getPhysicalHeight()+" @ "+m.getRefreshRate()+"Hz");
+                b.putBoolean("physical1080p60",hdmi.physical1080p60());
             }
             // No HDMI and no owned route: skip input dumpsys when public enumeration
             // confirms no pads. No mutation is authorized from this fast path.
@@ -197,6 +199,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         progress=false;
         if (!new RunIntentStore(context).read().run() || expected.hdmi() == null) throw new SecurityException("manual run and known HDMI required");
         try {
+            if(action==CorePolicy.Action.PREFER_HDMI_MODE){ExternalDisplayActions.preferPhysicalMode(displays,expected);return;}
             if (action != CorePolicy.Action.BIND_INPUT) { ExternalDisplayActions.perform(action,expected); return; }
             if(router==null)throw new IllegalStateException("input service unavailable");
             var result = router.bindOne(new SystemObservation.Hdmi(expected.hdmi().id(), expected.hdmi().uniqueId()));

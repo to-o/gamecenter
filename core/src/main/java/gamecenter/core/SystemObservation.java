@@ -64,6 +64,25 @@ public final class SystemObservation {
         }
         return base==null?null:override!=null?override:base;
     }
+    /** No unknown, foreign or game Activity in the target display history. */
+    public static boolean safePhysicalModeTarget(String dump,int target,CorePolicy.Frontend expected){
+        if(target<=1||frontend(dump,target)!=expected||
+            (expected!=CorePolicy.Frontend.EMPTY&&expected!=CorePolicy.Frontend.STAGE&&expected!=CorePolicy.Frontend.DECK))return false;
+        boolean inside=false,seen=false,complete=false;
+        for(String line:dump.split("\\R")){
+            if(line.startsWith("ActivityTaskSupervisor state:")){complete=true;break;}
+            Matcher d=TASK_DISPLAY.matcher(line);
+            if(d.matches()){
+                inside=Integer.parseInt(d.group(1))==target;
+                if(inside){if(seen)return false;seen=true;}continue;
+            }
+            if(inside&&taskSectionEnd(line)){inside=false;continue;}
+            if(!inside||!line.contains("* Hist"))continue;
+            Matcher h=JARN_HISTORY.matcher(line);
+            if(!h.matches()||(!STAGE_COMPONENT.equals(h.group(1))&&!DECK_COMPONENT.equals(h.group(1))))return false;
+        }
+        return seen&&complete;
+    }
     private static final String STAGE_COMPONENT="jr.brian.home/jr.brian.jarnfe.shell.JarnStageActivity";
     private static final String DECK_COMPONENT="jr.brian.home/jr.brian.jarnfe.shell.JarnDeckActivity";
     private static final Pattern ROOT_TASK=Pattern.compile("^  \\* Task\\{\\S+ #(\\d+) .*?\\btype=standard\\b.*?\\bU=0\\b.*?\\bsz=1\\}$");

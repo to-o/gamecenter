@@ -8,9 +8,13 @@ public final class CorePolicy {
         READY, GAMING, RECOVERING, DEGRADED, STOPPED }
     public enum Frontend { UNKNOWN, EMPTY, STAGE, DECK, GAME, MANAGEMENT_ONLY, OTHER }
     public enum Input { NONE, VERIFIED, NEEDS_BIND, CONFLICT, UNKNOWN }
-    public enum Action { NONE, APPLY_DISPLAY, RESTORE_LAUNCHER, BIND_INPUT, RESTORE_FOCUS }
+    public enum Action { NONE, PREFER_HDMI_MODE, APPLY_DISPLAY, RESTORE_LAUNCHER, BIND_INPUT, RESTORE_FOCUS }
     public record Display(int id, String uniqueId, int physicalWidth, int physicalHeight,
-                          int logicalWidth, int logicalHeight) {
+                          int logicalWidth, int logicalHeight, float physicalHz, float preferred1080Hz) {
+        // Compatibility constructor for JVM fixtures without a supported-mode inventory.
+        public Display(int id,String uniqueId,int physicalWidth,int physicalHeight,int logicalWidth,int logicalHeight){
+            this(id,uniqueId,physicalWidth,physicalHeight,logicalWidth,logicalHeight,0,0);
+        }
         public Display {
             if (id <= 0 || uniqueId == null || uniqueId.isBlank())
                 throw new IllegalArgumentException("physical HDMI identity required");
@@ -18,8 +22,12 @@ public final class CorePolicy {
         public boolean uhd() {
             return physicalWidth >= 3840 && physicalHeight >= 2160;
         }
+        public boolean physical1080p60() {
+            return physicalWidth==1920&&physicalHeight==1080&&near60(physicalHz);
+        }
+        public boolean supports1080p60(){return near60(preferred1080Hz);}
         public boolean displayReady() {
-            return !uhd() || (logicalWidth == 1920 && logicalHeight == 1080);
+            return !(uhd()||physical1080p60()) || (logicalWidth == 1920 && logicalHeight == 1080);
         }
         public String sessionKey() { return id + ":" + uniqueId; }
     }
@@ -37,6 +45,12 @@ public final class CorePolicy {
         public Decision {
             Objects.requireNonNull(state); Objects.requireNonNull(action); Objects.requireNonNull(reason);
         }
+    }
+    public static boolean near60(float hz){return Float.isFinite(hz)&&hz>=59.9f&&hz<=60.1f;}
+    public static boolean physicalModeEligible(Snapshot s){
+        return s.systemReady()&&s.unlocked()&&s.dependencyReady()&&s.displayKnown()&&s.hdmi()!=null
+            &&s.hdmi().supports1080p60()&&!s.hdmi().physical1080p60()
+            &&(s.frontend()==Frontend.EMPTY||s.frontend()==Frontend.STAGE||s.frontend()==Frontend.DECK);
     }
     private CorePolicy() {}
     public static Decision evaluate(Snapshot s, boolean active, boolean automaticLauncher,
