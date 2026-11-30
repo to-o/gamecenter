@@ -1,5 +1,8 @@
 name: Signed candidate and boot package
 on:
+  push:
+    branches: ["develop/core-foundation"]
+    paths: ["release/candidate-request.json"]
   workflow_dispatch:
     inputs:
       trial_writes:
@@ -27,8 +30,13 @@ jobs:
       - name: Test and compile
         env:
           TRIAL_WRITES: ${{ inputs.trial_writes }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = push ]; then
+            TRIAL_WRITES=$(python3 -c 'import json; d=json.load(open("release/candidate-request.json")); assert isinstance(d["trial_writes"], bool); print(str(d["trial_writes"]).lower())')
+          fi
+          case "$TRIAL_WRITES" in true|false) ;; *) exit 1;; esac
           mkdir -p build/core-test
           javac --release 17 -Xlint:all -Werror -d build/core-test $(find core/src/main/java core/src/test/java -name '*.java')
           java -cp build/core-test gamecenter.core.CoreTests
