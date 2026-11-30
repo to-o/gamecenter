@@ -1,0 +1,5 @@
+{
+  "version": "0.2.3-candidate",
+  "trial_writes": true,
+  "reason": "Verify explicit management handoff and external display repair"
+}
