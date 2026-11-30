@@ -179,7 +179,7 @@ public final class CoreService implements AutoCloseable {
         if(closed||id<=0)return;
         try {queue.execute(()->{
             if(active&&id==hdmi.display){
-                reset();
+                reset();displayPrepared=false;vendorModeArmed=false;
                 log("HDMI session removed");
             }
         });}catch(RejectedExecutionException ignored){}
@@ -191,7 +191,7 @@ public final class CoreService implements AutoCloseable {
         try {displayRestored=platform.restoreDisplay();}catch(Exception ignored){}
         Cleanup result=cleanup(false);
         if(result==Cleanup.NONE&&displayRestored)set(State.STOPPED,"user stopped",null,Action.NONE,0);
-        else set(State.DEGRADED,displayRestored?"stopped dispatch; input cleanup incomplete":"stopped dispatch; HDMI property cleanup incomplete",null,Action.NONE,0);
+        else set(State.DEGRADED,displayRestored?"stopped dispatch; input cleanup incomplete":"stopped dispatch; display resource cleanup incomplete; reconnect display or exit game and retry stop",null,Action.NONE,0);
     }
     /** Foreground events are hints only and run on the same serialized queue.
      * Do not wake expensive probes for unrelated phone tasks without HDMI. */
@@ -250,13 +250,14 @@ public final class CoreService implements AutoCloseable {
             retryObservation("HDMI discovery uncertain",s);return;
         }
         if(s.displayKnown())hdmi.failedReads=0;
-        // Pre-arm on manual run, not on every HDMI event.
+        // A disconnected display cannot establish an EDID profile. Revalidate once on attach.
         if(!displayPrepared&&s.systemReady()&&s.unlocked()&&s.dependencyReady()&&s.displayKnown()
             &&(s.hdmi()==null||s.frontend()==Frontend.EMPTY||s.frontend()==Frontend.STAGE||s.frontend()==Frontend.DECK)){
-            displayPrepared=true;
+            displayPrepared=s.hdmi()!=null;
             try{
                 vendorModeArmed=platform.prepareDisplay(s);
                 if(vendorModeArmed)log("vendor HDMI hotplug mode armed; actual output verified separately");
+                if(s.hdmi()==null)displayPrepared=vendorModeArmed;
             }catch(Exception e){log("vendor HDMI mode unavailable; retaining standard fallback");}
         }
         boolean inputBlocked=false;

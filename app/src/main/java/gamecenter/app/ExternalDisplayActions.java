@@ -23,7 +23,7 @@ final class ExternalDisplayActions {
         }
         return best;
     }
-    static void preferPhysicalMode(DisplayManager manager,CorePolicy.Snapshot expected) throws Exception {
+    static void preferPhysicalMode(DisplayManager manager,CorePolicy.Snapshot expected,DisplayResourceJournal journal) throws Exception {
         if(Process.myUid()!=0||manager==null||!CorePolicy.physicalModeEligible(expected))
             throw new SecurityException("physical mode precondition");
         var target=new SystemObservation.Hdmi(expected.hdmi().id(),expected.hdmi().uniqueId());
@@ -57,9 +57,19 @@ final class ExternalDisplayActions {
         Display fresh=manager.getDisplay(target.id());
         if(fresh==null||!fresh.isValid()||Float.compare(rate,preferredRate(fresh))!=0)
             throw new IllegalStateException("supported mode changed");
-        run("/system/bin/cmd","display","set-user-preferred-display-mode","1920","1080",Float.toString(rate),d);
+        journal.apply(target,DisplayResourceJournal.Kind.PREFERRED,value.equals("null")?null:value,
+            "1920 1080 "+Float.toString(rate),()->requireSafe(target,expected.frontend()));
     }
     static void perform(CorePolicy.Action action,CorePolicy.Snapshot expected) throws Exception {
+        perform(action,expected,null);
+    }
+    static void requireSafe(SystemObservation.Hdmi target,CorePolicy.Frontend front) throws Exception {
+        var identity=new SystemObservation.Displays(true,target);
+        if(Process.myUid()!=0||!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
+            ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),front))
+            throw new IllegalStateException("display or protected task changed");
+    }
+    static void perform(CorePolicy.Action action,CorePolicy.Snapshot expected,DisplayResourceJournal journal) throws Exception {
         if(Process.myUid()!=0||expected.hdmi()==null||!expected.unlocked())
             throw new SecurityException("root and unlocked HDMI required");
         int id=expected.hdmi().id();
@@ -75,7 +85,9 @@ final class ExternalDisplayActions {
             case APPLY_DISPLAY -> {
                 if(expected.hdmi().displayReady()
                     ||front!=CorePolicy.Frontend.DECK)throw new IllegalStateException("display policy precondition");
-                run("/system/bin/wm","size","1920x1080","-d",d);
+                if(journal==null)throw new IllegalStateException("display resource journal required");
+                String prior=DisplayResourceJournal.readValue(DisplayResourceJournal.Kind.LOGICAL,target.id());
+                journal.apply(target,DisplayResourceJournal.Kind.LOGICAL,prior,"1920x1080",()->requireSafe(target,front));
             }
             case RESTORE_LAUNCHER -> {
                 var plan=SystemObservation.launcherPlan(SystemProbe.read(SystemProbe.Query.ACTIVITY),id,front);
@@ -146,7 +158,7 @@ final class ExternalDisplayActions {
             throw new IllegalStateException("HDMI changed");
         run("/system/bin/am","start","-W","--display",Integer.toString(displayId),"--windowingMode","1","-n",STAGE);
     }
-    private static String run(String... args) throws Exception {
+    static String run(String... args) throws Exception {
         String[] command=new String[args.length+2];
         command[0]="/system/bin/timeout";command[1]="5";
         System.arraycopy(args,0,command,2,args.length);

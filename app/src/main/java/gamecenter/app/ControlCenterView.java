@@ -119,7 +119,7 @@ final class ControlCenterView extends LinearLayout {
         dev.addView(text("游戏手柄",compact?14:16,PURPLE,true));pads=text("尚未读取",compact?13:15,WHITE,false);dev.addView(pads);
         LinearLayout logPage=pages.get("manage"),diag=panel("系统诊断","最后一次已确认的服务观测",CYAN);logPage.addView(diag);
         detailRows=vertical();diag.addView(detailRows);
-        String[][] labels={{"process","Root 进程"},{"version","界面 / 核心版本"},{"protocol","核心协议 / 构建"},{"task","最近操作"},{"mode","运行模式"},{"lifecycle","核心生命周期"},{"state","业务状态"},{"userUnlocked","用户解锁"},{"route","输入路由"},{"frontend","外屏前台"},{"focus","显示焦点"},{"pending","待执行"},{"home","Home 事件源"},{"owned","本进程绑定"},{"unresolved","待核对记录"},{"error","检测异常"}};
+        String[][] labels={{"process","Root 进程"},{"version","界面 / 核心版本"},{"protocol","核心协议 / 构建"},{"task","最近操作"},{"mode","运行模式"},{"lifecycle","核心生命周期"},{"state","业务状态"},{"userUnlocked","用户解锁"},{"route","输入路由"},{"frontend","外屏前台"},{"focus","显示焦点"},{"pending","待执行"},{"home","Home 事件源"},{"owned","本进程绑定"},{"unresolved","待核对记录"},{"displayResources","显示恢复记录"},{"edid","DRM / EDID"},{"modes","支持物理模式"},{"error","检测异常"}};
         for(String[] label:labels){
             LinearLayout row=horizontal();row.setPadding(0,dp(compact?5:8),0,dp(compact?5:8));TextView k=text(label[1],compact?12:14,MUTED,false),v=text("—",compact?12:14,WHITE,true);
             row.addView(k,new LayoutParams(0,-2,1));v.setGravity(Gravity.END);row.addView(v,new LayoutParams(0,-2,1));detailRows.addView(row);fields.put(label[0],v);
@@ -310,6 +310,9 @@ final class ControlCenterView extends LinearLayout {
         field("home",data==null?"—":data.getBoolean("homeObserver")?"运行中":"未运行",WHITE);
         field("owned",data==null?"—":String.valueOf(data.getInt("ownedRoutes",-1)),WHITE);
         field("unresolved",data==null||data.getInt("unresolvedRoutes",-1)<0?"未确认":String.valueOf(data.getInt("unresolvedRoutes")),data!=null&&data.getInt("unresolvedRoutes",0)>0?AMBER:WHITE);
+        field("displayResources",data==null?"—":String.valueOf(data.getInt("displayResources",-1)),WHITE);
+        field("edid",get("drmConnector","—")+" / "+get("edidFingerprint","—"),WHITE);
+        field("modes",get("supportedModes","—").trim(),WHITE);
         field("error",get("observationError",data==null?"—":"无"),WHITE);
         reason.setText(get("reason","连接服务后显示详细诊断。"));
         String inventory=get("displays","尚未读取").trim();

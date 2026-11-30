@@ -528,6 +528,9 @@ public final class CoreTests {
             check(foreground.calls.get()==0,"foreground hints refresh state without game interruption");
             cmd(c,STOP);
         }
+        check(ResourceValue.validSize("1920x1080")&&!ResourceValue.validSize("0x1080")&&!ResourceValue.validSize("1920x1080;id"),"strict logical size resource");
+        check(ResourceValue.validMode("1920 1080 60.000004")&&!ResourceValue.validMode("1920 1080 NaN")&&!ResourceValue.validMode("1920 1080 60;id"),"strict physical mode resource");
+        check(ResourceValue.sameMode("1920 1080 60","1920 1080 60.000004")&&!ResourceValue.sameMode("1920 1080 59.94","1920 1080 60")&&!ResourceValue.sameMode(null,"1920 1080 60"),"compare exact mode with float readback tolerance");
         System.out.println("TOTAL PASS: "+passed);
     }
 }

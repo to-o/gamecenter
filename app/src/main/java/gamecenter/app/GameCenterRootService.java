@@ -48,7 +48,7 @@ public final class GameCenterRootService extends RootService {
     }
     private final RemoteCallbackList<IStatusListener> listeners=new RemoteCallbackList<>();
     // Notifications contain no privileged data. The authorized client reads cached status.
-    private void publishStatus(){
+    private synchronized void publishStatus(){
         int n=listeners.beginBroadcast();
         try{for(int i=0;i<n;i++){
             try{listeners.getBroadcastItem(i).onStatusChanged();}catch(android.os.RemoteException ignored){}

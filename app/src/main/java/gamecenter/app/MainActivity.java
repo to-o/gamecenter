@@ -248,7 +248,7 @@ public final class MainActivity extends Activity {
             int observedPid=-1;
             try {
                 Bundle b = switch(request) {
-                    case STATUS -> service.getStatus(true);
+                    case STATUS -> service.getStatus(compatible);
                     case CACHED -> service.getStatus(false);
                     case REMOTE -> service.execute("REMOTE_"+key.name(),targetGeneration);
                     default -> service.execute(request.name(),-1);

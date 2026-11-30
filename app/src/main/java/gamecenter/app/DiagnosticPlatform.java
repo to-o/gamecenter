@@ -22,6 +22,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     private final InputManager inputs;
     private final InputRouter router;
     private final HdmiModeController hdmiMode=new HdmiModeController();
+    private final DisplayResourceJournal displayResources=new DisplayResourceJournal();
     private boolean progress;
     private InputRouter.View lastRouteView;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -112,9 +113,14 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
                 ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),expected.frontend()))return false;
         }
         if(!runRequested())return false;
-        return hdmiMode.prepare();
+        return hdmiMode.prepare(expected.hdmi()!=null);
     }
-    @Override public boolean restoreDisplay() throws Exception {return hdmiMode.restore();}
+    @Override public boolean restoreDisplay() throws Exception {
+        boolean resources=false,vendor=false;
+        try{resources=displayResources.restore();}catch(Exception ignored){}
+        try{vendor=hdmiMode.restore();}catch(Exception ignored){}
+        return resources&&vendor;
+    }
     @Override public CorePolicy.Snapshot observe() {
         Bundle b=new Bundle();lastRouteView=null;
         b.putInt("rootUid",Process.myUid());
@@ -157,6 +163,21 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
                 b.putFloat("refreshHz",m.getRefreshRate());
                 b.putString("physicalHdmi",m.getPhysicalWidth()+"x"+m.getPhysicalHeight()+" @ "+m.getRefreshRate()+"Hz");
                 b.putBoolean("physical1080p60",hdmi.physical1080p60());
+                StringBuilder modes=new StringBuilder();
+                for(Display.Mode mode:d.getSupportedModes()){
+                    if(modes.length()>4096)break;
+                    modes.append(mode.getPhysicalWidth()).append("x").append(mode.getPhysicalHeight())
+                        .append(" @ ").append(mode.getRefreshRate()).append("Hz\n");
+                }
+                b.putString("supportedModes",modes.toString());
+                try{
+                    var drm=DrmInventory.connected();
+                    if(drm!=null){
+                        b.putString("drmConnector",drm.name());
+                        b.putString("edidFingerprint",drm.edidSha256().substring(0,12));
+                        b.putString("drmModes",String.join(", ",drm.resolutions()));
+                    }
+                }catch(Exception ignored){}
             }
             // No HDMI and no owned/unresolved route: stable public enumeration suffices.
             // No mutation is authorized from this fast path.
@@ -228,6 +249,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         b.putString("route",route.name());
         b.putString("frontend",front.name());
         b.putString("focus",focusKnown?(focused?"HDMI":"other display"):"unknown");
+        try{b.putInt("displayResources",displayResources.count());}catch(Exception e){b.putInt("displayResources",-1);}
         b.putLong("observedAt",System.currentTimeMillis());
         latest=b;
         return new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,route,focusKnown,focused);
@@ -262,8 +284,8 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         progress=false;
         if (!new RunIntentStore(context).read().run() || expected.hdmi() == null) throw new SecurityException("manual run and known HDMI required");
         try {
-            if(action==CorePolicy.Action.PREFER_HDMI_MODE){ExternalDisplayActions.preferPhysicalMode(displays,expected);return;}
-            if (action != CorePolicy.Action.BIND_INPUT) { ExternalDisplayActions.perform(action,expected); return; }
+            if(action==CorePolicy.Action.PREFER_HDMI_MODE){ExternalDisplayActions.preferPhysicalMode(displays,expected,displayResources);return;}
+            if (action != CorePolicy.Action.BIND_INPUT) { ExternalDisplayActions.perform(action,expected,displayResources); return; }
             if(router==null)throw new IllegalStateException("input service unavailable");
             var result = router.bindOne(new SystemObservation.Hdmi(expected.hdmi().id(), expected.hdmi().uniqueId()));
             progress=result==InputRouter.Result.CHANGED;

@@ -45,4 +45,6 @@ check("if(next==null||!next.equals(before))notifyChange();" in sources and "befo
 check("getStatus(false)" in main and "CoreIdentity.matches(result)" in main and "未发送 START" in main, "legacy-compatible version gate")
 check("CANCELLED_BEFORE_START" in sources and "RUNNING_UNCONFIRMED" in sources and "cancelBeforeStart()" in core, "explicit task timeout states")
 check("wm_set_resumed_activity:I" in sources and "onForegroundChanged()" in core, "single event source foreground hints")
-print("TOTAL PASS: 27")
+check("DisplayResourceJournal" in sources and "readValue" in sources and "requireSafe" in sources, "display writes journaled with fresh guard")
+check("DrmInventory.connected()" in sources and "VALIDATED_EDID" in sources, "vendor profile requires verified EDID")
+print("TOTAL PASS: 29")

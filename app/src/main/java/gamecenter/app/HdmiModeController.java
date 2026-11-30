@@ -15,6 +15,8 @@ import java.util.Objects;
 final class HdmiModeController {
     private static final String KEY="vendor.display.hdmi_cfg_idx";
     private static final String TARGET="1920:1080:60:5";
+    // Validated Sony EDID; selector 5 was verified via DRM probe, not derived from a mode index.
+    private static final String VALIDATED_EDID="bb5ea9c16dade56a95bd7b6579887d50f08bac7a6353a15b1018bb85b903f6e4";
     private final AtomicFile journal=new AtomicFile(new File("/data/adb/gamecenter-hdmi-mode.json"));
     private record Saved(String boot, String previous) {}
 
@@ -71,10 +73,16 @@ final class HdmiModeController {
         try{out.write(data);journal.finishWrite(out);}
         catch(Exception e){journal.failWrite(out);throw e;}
     }
-    boolean prepare() throws Exception {
+    boolean prepare(boolean connected) throws Exception {
         if(!supported())return false;
         Saved saved=load();
         String current=read();
+        // Preserve an already configured external value, but never claim its ownership.
+        // Without a connected EDID we cannot verify a new television's selector.
+        if(!connected)return TARGET.equals(current);
+        var drm=DrmInventory.connected();
+        if(drm==null||!VALIDATED_EDID.equals(drm.edidSha256())||!drm.resolutions().contains("1920x1080"))
+            return false;
         if(saved!=null){
             if(!saved.boot().equals(boot())||!TARGET.equals(current))journal.delete();
             else return true;
