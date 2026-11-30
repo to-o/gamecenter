@@ -452,6 +452,33 @@ public final class CoreTests {
             cmd(c,START);awaitState(c,State.READY,3000);
             check(physicalIgnored.calls.get()==3,"ignored physical preference bounded then logical fallback");cmd(c,STOP);
         }
+        AtomicInteger prepareCalls=new AtomicInteger(),restoreCalls=new AtomicInteger();
+        Fake vendor=new Fake(snap(null,Frontend.EMPTY,Input.NONE,false)){
+            @Override public boolean prepareDisplay(Snapshot s){prepareCalls.incrementAndGet();return true;}
+            @Override public boolean restoreDisplay(){restoreCalls.incrementAndGet();return true;}
+            @Override public void perform(Action a,Snapshot s){
+                if(a==Action.PREFER_HDMI_MODE)throw new AssertionError("vendor mode must not trigger repeated standard mode switch");
+                super.perform(a,s);
+                if(a==Action.RESTORE_LAUNCHER)snapshot=snap(physical4k,Frontend.DECK,Input.NONE,true);
+                else if(a==Action.APPLY_DISPLAY)snapshot=snap(new Display(6,"physical-A",3840,2160,1920,1080,30,60),Frontend.DECK,Input.NONE,true);
+            }
+        };
+        try(CoreService c=new CoreService(vendor,80)){
+            cmd(c,STATUS);check(prepareCalls.get()==0,"vendor mode never armed on cold status");
+            cmd(c,START);check(prepareCalls.get()==1,"manual start pre-arms before HDMI");
+            vendor.snapshot=snap(physical4k,Frontend.EMPTY,Input.NONE,false);
+            c.onObservationChanged();awaitState(c,State.READY,3000);
+            check(vendor.calls.get()==2&&prepareCalls.get()==1,"vendor hotplug fallback launches then resizes once");
+            for(int i=0;i<10;i++)c.onObservationChanged();
+            cmd(c,STATUS);check(prepareCalls.get()==1,"no vendor property rewrite on callbacks");
+            cmd(c,STOP);check(restoreCalls.get()==1,"manual stop restores owned vendor mode");
+        }
+        Fake hdmiCleanupFailure=new Fake(snap(null,Frontend.EMPTY,Input.NONE,false)){
+            @Override public boolean restoreDisplay(){return false;}
+        };
+        try(CoreService c=new CoreService(hdmiCleanupFailure,80)){
+            cmd(c,START);check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED,"failed HDMI restore visible and retryable");
+        }
         System.out.println("TOTAL PASS: "+passed);
     }
 }

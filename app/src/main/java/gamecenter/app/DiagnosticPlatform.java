@@ -21,6 +21,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     private final DisplayManager displays;
     private final InputManager inputs;
     private final InputRouter router;
+    private final HdmiModeController hdmiMode=new HdmiModeController();
     private boolean progress;
     private InputRouter.View lastRouteView;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -57,6 +58,21 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     }
     Bundle diagnostics() { return new Bundle(latest); }
     @Override public boolean runRequested(){return new RunIntentStore(context).read().run();}
+    @Override public boolean prepareDisplay(CorePolicy.Snapshot expected) throws Exception {
+        if(!runRequested()||Process.myUid()!=0||!expected.displayKnown())return false;
+        var current=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
+        if(!current.known())return false;
+        if(expected.hdmi()==null){
+            if(current.target()!=null)return false;
+        }else{
+            var target=new SystemObservation.Hdmi(expected.hdmi().id(),expected.hdmi().uniqueId());
+            if(!target.equals(current.target())||!expected.hdmi().supports1080p60()
+                ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),expected.frontend()))return false;
+        }
+        if(!runRequested())return false;
+        return hdmiMode.prepare();
+    }
+    @Override public boolean restoreDisplay() throws Exception {return hdmiMode.restore();}
     @Override public CorePolicy.Snapshot observe() {
         Bundle b=new Bundle();lastRouteView=null;
         b.putInt("rootUid",Process.myUid());

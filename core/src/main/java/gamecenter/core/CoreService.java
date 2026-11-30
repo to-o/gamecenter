@@ -14,6 +14,8 @@ public final class CoreService implements AutoCloseable {
     public interface Platform {
         Snapshot observe() throws Exception;
         default boolean runRequested() { return true; }
+        default boolean prepareDisplay(Snapshot expected) throws Exception { return false; }
+        default boolean restoreDisplay() throws Exception { return true; }
         default void remote(RemoteKey key,Snapshot expected) throws Exception {throw new UnsupportedOperationException("remote unavailable");}
         default boolean verifiedProgress(Action action) { return false; }
         default Cleanup cleanupInput(boolean staleOnly) throws Exception { return Cleanup.NONE; }
@@ -59,6 +61,7 @@ public final class CoreService implements AutoCloseable {
     private final long retryMillis;
     private volatile boolean closed;
     private boolean active;
+    private boolean displayPrepared,vendorModeArmed;
     private volatile long generation;
     private Status status = new Status(State.STOPPED, "not started", null, Action.NONE, 0, 0, Lifecycle.STOPPED);
 
@@ -78,14 +81,14 @@ public final class CoreService implements AutoCloseable {
                     if(command!=Command.STATUS)log("command "+command);
                     switch (command) {
                         case START -> {
-                            if (!active) { active = true; reset(); reconcile(); }
+                            if (!active) { active = true; displayPrepared=false; vendorModeArmed=false; reset(); reconcile(); }
                         }
                         case STOP -> {
                             stopDispatch();
                         }
                         case RESTART -> {
                             // Logical restart only. Process restart is a separate manual control operation.
-                            active = true; reset(); reconcile();
+                            active = true; displayPrepared=false; vendorModeArmed=false; reset(); reconcile();
                         }
                         case REPAIR -> {
                             if (active) {
@@ -168,9 +171,12 @@ public final class CoreService implements AutoCloseable {
     }
     private void stopDispatch() {
         active=false;reset();
+        displayPrepared=false;vendorModeArmed=false;
+        boolean displayRestored=false;
+        try {displayRestored=platform.restoreDisplay();}catch(Exception ignored){}
         Cleanup result=cleanup(false);
-        if(result==Cleanup.NONE)set(State.STOPPED,"user stopped",null,Action.NONE,0);
-        else set(State.DEGRADED,"stopped dispatch; input cleanup incomplete",null,Action.NONE,0);
+        if(result==Cleanup.NONE&&displayRestored)set(State.STOPPED,"user stopped",null,Action.NONE,0);
+        else set(State.DEGRADED,displayRestored?"stopped dispatch; input cleanup incomplete":"stopped dispatch; HDMI property cleanup incomplete",null,Action.NONE,0);
     }
     private final AtomicBoolean homeQueued=new AtomicBoolean();
     /** Only the known external game session may be returned to Jarn; no game termination. */
@@ -219,6 +225,15 @@ public final class CoreService implements AutoCloseable {
             retryObservation("HDMI discovery uncertain",s);return;
         }
         if(s.displayKnown())hdmi.failedReads=0;
+        // Pre-arm on manual run, not on every HDMI event.
+        if(!displayPrepared&&s.systemReady()&&s.unlocked()&&s.dependencyReady()&&s.displayKnown()
+            &&(s.hdmi()==null||s.frontend()==Frontend.EMPTY||s.frontend()==Frontend.STAGE||s.frontend()==Frontend.DECK)){
+            displayPrepared=true;
+            try{
+                vendorModeArmed=platform.prepareDisplay(s);
+                if(vendorModeArmed)log("vendor HDMI hotplug mode armed; actual output verified separately");
+            }catch(Exception e){log("vendor HDMI mode unavailable; retaining standard fallback");}
+        }
         boolean inputBlocked=false;
         if (s.displayKnown() && s.systemReady() && s.unlocked() && s.dependencyReady()) {
             Cleanup cleanup = cleanup(true);
@@ -263,6 +278,8 @@ public final class CoreService implements AutoCloseable {
             &&s.frontend()!=Frontend.UNKNOWN){
             if(s.hdmi().physical1080p60()){
                 hdmi.modeDone=true;log("physical HDMI 1080p60 confirmed");
+            }else if(vendorModeArmed){
+                hdmi.modeDone=true;log("vendor HDMI armed but physical mode differs; replug required; logical fallback");
             }else if(!physicalModeEligible(s)){
                 hdmi.modeDone=true;log("physical HDMI preference unavailable or foreground protected");
             }else if(hdmi.retry!=null&&!hdmi.retry.isDone()){

@@ -1,4 +1,1 @@
-{
-  "version": "0.5.3-candidate",
-  "reason": "Prefer verified 1080p60 HDMI physical output before Jarn; bounded logical fallback"
-}
+{"version":"0.5.4-candidate","reason":"Pre-arm validated Qualcomm external hotplug profile and compare-restore on explicit stop"}
