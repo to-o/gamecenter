@@ -1,5 +1,5 @@
 {
-  "version": "0.4.0-candidate",
+  "version": "0.4.1-candidate",
   "trial_writes": true,
-  "reason": "Manual-only lifecycle; APK-only release"
+  "reason": "Default HDMI launcher recovery; separate advanced action authorization"
 }

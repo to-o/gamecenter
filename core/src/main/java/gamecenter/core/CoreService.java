@@ -13,7 +13,9 @@ public final class CoreService implements AutoCloseable {
     public enum Cleanup { NONE, CHANGED, BLOCKED }
     public interface Platform {
         Snapshot observe() throws Exception;
-        default boolean writesEnabled() { return true; }
+        default boolean allows(Action action) { return true; }
+        default boolean allowsHome() { return true; }
+        default boolean allowsInputRecovery() { return true; }
         default boolean verifiedProgress(Action action) { return false; }
         default Cleanup cleanupInput(boolean staleOnly) throws Exception { return Cleanup.NONE; }
         default Cleanup recoverInput() throws Exception {return Cleanup.BLOCKED;}
@@ -43,6 +45,7 @@ public final class CoreService implements AutoCloseable {
     private volatile boolean closed;
     private boolean active, automaticLauncher, manualFocus, manualManagement;
     private String session;
+    private int uncertainReads;
     private volatile long generation;
     private Status status = new Status(State.STOPPED, "not started", null, Action.NONE, 0, 0);
 
@@ -76,14 +79,14 @@ public final class CoreService implements AutoCloseable {
                         }
                         case REPAIR -> {
                             if (active) {
-                                cancelRetry(); attempts.clear();
+                                cancelRetry(); attempts.clear(); uncertainReads=0;
                                 automaticLauncher = true; manualFocus = true; manualManagement = true;
                                 reconcile();
                             }
                         }
                         case REPAIR_ENV -> {
                             if(active){
-                                cancelRetry();attempts.clear();
+                                cancelRetry();attempts.clear();uncertainReads=0;
                                 automaticLauncher=true;manualFocus=false;manualManagement=false;
                                 reconcile();
                             }
@@ -91,7 +94,7 @@ public final class CoreService implements AutoCloseable {
                         case RECOVER_INPUT -> {
                             active=false; reset();
                             Cleanup recovered=Cleanup.BLOCKED;
-                            try {if(platform.writesEnabled())recovered=platform.recoverInput();}
+                            try {if(platform.allowsInputRecovery())recovered=platform.recoverInput();}
                             catch(Exception ignored){}
                             set(State.DEGRADED,recovered==Cleanup.CHANGED
                                 ? "one stale intent reconciled; check remaining records before stop"
@@ -125,7 +128,7 @@ public final class CoreService implements AutoCloseable {
         try {
             queue.schedule(()->{
                 homeQueued.set(false);
-                if(!active||closed||eventGeneration!=generation||!platform.writesEnabled())return;
+                if(!active||closed||eventGeneration!=generation||!platform.allowsHome())return;
                 try {
                     Snapshot s=platform.observe();
                     if(!s.systemReady()||!s.unlocked()||!s.dependencyReady()||!s.displayKnown()
@@ -139,7 +142,7 @@ public final class CoreService implements AutoCloseable {
         } catch(RejectedExecutionException e){homeQueued.set(false);}
     }
     private void reset() {
-        cancelRetry(); attempts.clear(); session = null;
+        cancelRetry(); attempts.clear(); session = null; uncertainReads=0;
         automaticLauncher = false; manualFocus = false; manualManagement = false; generation++;
     }
     private void cancelRetry() {
@@ -175,10 +178,18 @@ public final class CoreService implements AutoCloseable {
             String current = s.hdmi() == null ? null : s.hdmi().sessionKey();
             if (!Objects.equals(session, current)) {
                 cancelRetry(); attempts.clear();
-                session = current; generation++;
+                session = current; generation++; uncertainReads=0;
                 automaticLauncher = current != null; manualFocus = false; manualManagement = false;
             }
         }
+        // Hotplug may arrive before the activity section settles. Never act on UNKNOWN.
+        if(s.systemReady()&&s.unlocked()&&s.dependencyReady()&&s.displayKnown()&&s.hdmi()!=null
+            &&automaticLauncher&&s.frontend()==Frontend.UNKNOWN&&uncertainReads<3){
+            if(retry==null||retry.isDone()){uncertainReads++;scheduleRetry();}
+            set(State.RECOVERING,"waiting for HDMI task observation",s,Action.NONE,uncertainReads);
+            return;
+        }
+        if(s.frontend()!=Frontend.UNKNOWN)uncertainReads=0;
         if (s.frontend() == Frontend.DECK || s.frontend() == Frontend.GAME ||
             s.frontend() == Frontend.OTHER ||
             (s.frontend()==Frontend.MANAGEMENT_ONLY && !manualManagement)) automaticLauncher = false;
@@ -193,8 +204,8 @@ public final class CoreService implements AutoCloseable {
         if (d.action() == Action.NONE) {
             cancelRetry(); set(d.state(), d.reason(), s, Action.NONE, 0); return;
         }
-        if (!platform.writesEnabled()) {
-            cancelRetry(); set(State.DEGRADED, "read-only: proposed " + d.action(), s, d.action(), 0); return;
+        if (!platform.allows(d.action())) {
+            cancelRetry(); set(State.DEGRADED, "authorization required: " + d.action(), s, d.action(), 0); return;
         }
         int count = attempts.getOrDefault(d.action(), 0);
         if (count >= 3) {
@@ -218,7 +229,6 @@ public final class CoreService implements AutoCloseable {
         scheduleRetry();
     }
     private Cleanup cleanup(boolean staleOnly) {
-        if (!platform.writesEnabled()) return Cleanup.NONE;
         try { return platform.cleanupInput(staleOnly); }
         catch (Exception e) { return Cleanup.BLOCKED; }
     }

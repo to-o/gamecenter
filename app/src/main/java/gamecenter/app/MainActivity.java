@@ -77,7 +77,7 @@ public final class MainActivity extends Activity {
         stop = dashboard.action("stop", "停止", v -> stop());
         recover = dashboard.action("recover", "恢复遗留手柄绑定", v -> recoverInput());
         recover.setVisibility(BuildConfig.TRIAL_WRITES ? View.VISIBLE : View.GONE);
-        trial = dashboard.action("trial", "系统操作试验模式", v -> toggleTrial());
+        trial = dashboard.action("trial", "高级系统操作授权", v -> toggleAdvanced());
         trial.setVisibility(BuildConfig.TRIAL_WRITES ? View.VISIBLE : View.GONE);
         output = dashboard.message();
         output.setText("请手动启动或连接核心服务；打开 App 不会启动服务。");
@@ -94,8 +94,8 @@ public final class MainActivity extends Activity {
     }
     private void renderButtons() {
         connect.setEnabled(!requested && !busy && !restartPending);
-        boolean enabled = new WritePolicy(this).enabled();
-        trial.setText(enabled ? "关闭试验模式（先停止核心服务）" : "启用系统操作试验模式");
+        boolean enabled = new AdvancedPolicy(this).enabled();
+        trial.setText(enabled ? "关闭高级授权（先停止服务）" : "启用高级系统操作授权");
         trial.setEnabled(!requested && !busy && !restartPending && !new StartupPolicy(this).read().run());
         refresh.setEnabled(remote != null && !busy && !restartPending);
         repair.setEnabled(remote != null && !busy && !restartPending);
@@ -107,22 +107,22 @@ public final class MainActivity extends Activity {
         if(remote==null)lastSnapshot=null;
     }
     private void recoverInput() {
-        if(remote==null||busy||restartPending||!new WritePolicy(this).enabled())return;
+        if(remote==null||busy||restartPending||!new AdvancedPolicy(this).enabled())return;
         new AlertDialog.Builder(this).setTitle("人工恢复遗留绑定")
             .setMessage("先停止其他自动绑定组件并确认独立恢复通道可用。本操作停止核心调度，逐次处理一条遗留记录；若系统关联与历史意图完全一致，可能移除该关联。Android 无法证明归属。其他不同关联不会被删除。")
             .setNegativeButton("取消",null).setPositiveButton("确认恢复",(d,w)->{
                 if(persist(false))query(Request.RECOVER_INPUT);
             }).show();
     }
-    private void toggleTrial() {
+    private void toggleAdvanced() {
         if(requested||busy||restartPending||new StartupPolicy(this).read().run())return;
-        WritePolicy policy=new WritePolicy(this);
+        AdvancedPolicy policy=new AdvancedPolicy(this);
         boolean enable=!policy.enabled();
-        new AlertDialog.Builder(this).setTitle(enable?"启用试验模式？":"关闭试验模式？")
-            .setMessage(enable?"仅在已验证 ADB/scrcpy 恢复通道、已停止其他自动路由写入者且确认可恢复时启用。此模式尚未通过真机验收，可能影响外屏输入。开启后由你手动启动服务。":"确认服务已退出、绑定已清理；关闭后仅执行只读诊断。")
+        new AlertDialog.Builder(this).setTitle(enable?"启用高级系统操作？":"关闭高级系统操作？")
+            .setMessage(enable?"仅在已验证 ADB/scrcpy 恢复通道、已停止其他自动路由写入者且确认可恢复时启用。授权范围为手柄绑定、HDMI 分辨率、焦点修复和 Home 返回；尚未完成实体手柄验收，可能影响外屏输入。Jarn 自动恢复不需要此授权。":"确认服务已退出、绑定已清理；关闭后仍可正常恢复 Jarn。")
             .setNegativeButton("取消",null).setPositiveButton("确认",(d,w)->{
-                try{policy.set(enable);output.setText(enable?"已保存试验授权，手动启动后生效。":"已关闭试验模式。");}
-                catch(Exception e){output.setText("保存试验配置失败。");}
+                try{policy.set(enable);output.setText(enable?"已保存高级授权，手动启动后生效。":"已关闭高级授权，Jarn 恢复仍可用。");}
+                catch(Exception e){output.setText("保存高级配置失败。");}
                 renderButtons();
             }).show();
     }

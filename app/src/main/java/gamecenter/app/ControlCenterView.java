@@ -129,8 +129,8 @@ final class ControlCenterView extends LinearLayout {
             if(cm!=null){cm.setPrimaryClip(android.content.ClipData.newPlainText("GameCenter",log));android.widget.Toast.makeText(a,"已复制日志",android.widget.Toast.LENGTH_SHORT).show();}
         });logPanel.addView(copy,lp(-1,dp(50)));
         LinearLayout settings=pages.get("settings"),adv=panel("高级设置","系统操作需明确授权",PURPLE);if(compact){settings.addView(policy);space(settings,8);}settings.addView(adv);options=vertical();adv.addView(options);space(settings,12);
-        LinearLayout about=panel("关于 GameCenter",BuildConfig.VERSION_NAME,CYAN);settings.addView(about);about.addView(text("统一 Root 核心服务 · 默认只读",14,MUTED,false));
-        message=text("试验版默认只读；必须明确启用系统操作。",compact?11:13,MUTED,false);
+        LinearLayout about=panel("关于 GameCenter",BuildConfig.VERSION_NAME,CYAN);settings.addView(about);about.addView(text("统一 Root 核心服务 · HDMI 自动恢复",14,MUTED,false));
+        message=text("启动后自动恢复 HDMI 游戏桌面。",compact?11:13,MUTED,false);
         message.setPadding(dp(6),dp(compact?4:8),dp(6),dp(compact?4:8));
         if(compact){message.setMaxLines(2);message.setEllipsize(TextUtils.TruncateAt.END);message.setOnClickListener(x->new android.app.AlertDialog.Builder(activity).setTitle("操作反馈").setMessage(message.getText()).setPositiveButton("确定",null).show());message.setContentDescription("操作反馈，点击查看完整信息");}
         if(compact){content.addView(message,lp(-1,-2));}else addView(message,lp(-1,-2));
@@ -243,7 +243,7 @@ final class ControlCenterView extends LinearLayout {
     private void redraw(){
         String stateNow=get("state","");
         if(mainStart!=null)mainStart.setContentDescription("一键启动或连接 Root 服务");
-        if(mainRepair!=null)mainRepair.setContentDescription("一键修复游戏环境，"+(trial?"试验写入":"只读模式"));
+        if(mainRepair!=null)mainRepair.setContentDescription("一键修复游戏环境，"+(trial?"高级操作已授权":"正常运行"));
         value(serviceValue,pending?"处理中":!connected?"未连接":stateNow.isEmpty()?"已连接":friendly(stateNow),pending?CYAN:stateNow.equals("READY")||stateNow.equals("GAMING")?GREEN:stateNow.equals("DEGRADED")?AMBER:connected?CYAN:MUTED);
         serviceSub.setText(data==null?(run?"曾请求运行 · 请手动连接确认":"请点击启动"):"PID "+data.getInt("pid",-1)+"  ·  UID "+data.getInt("rootUid",-1));
         boolean known=data!=null&&data.getBoolean("hdmiKnown",false);
@@ -260,7 +260,7 @@ final class ControlCenterView extends LinearLayout {
         policySub.setText("退出界面不停止服务；异常需手动恢复");
         String state=get("state","—");
         field("process",data==null?"—":"PID "+data.getInt("pid",-1)+" / UID "+data.getInt("rootUid",-1),WHITE);
-        field("mode",data==null?"—":data.getBoolean("readOnly",true)?"只读":"试验写入",data!=null&&!data.getBoolean("readOnly",true)?AMBER:WHITE);
+        field("mode",data==null?"—":data.getBoolean("advancedEnabled",false)?"正常 · 高级授权":"正常运行",GREEN);
         field("state",state.equals("—")?"—":friendly(state)+" / "+state,state.equals("READY")||state.equals("GAMING")?GREEN:state.equals("DEGRADED")?AMBER:WHITE);
         String unlocked=get("userUnlocked","—");
         field("userUnlocked",unlocked.equals("true")?"已解锁":unlocked.equals("false")?"未解锁":unlocked,WHITE);

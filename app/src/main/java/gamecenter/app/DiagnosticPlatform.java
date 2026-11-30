@@ -25,7 +25,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     private final DisplayManager displays;
     private final InputManager inputs;
     // Enable only after signed on-device authorization and independent recovery checks.
-    private final WritePolicy writePolicy;
+    private final AdvancedPolicy advancedPolicy;
     private final InputRouter router;
     private boolean progress;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -33,7 +33,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     private volatile Bundle latest = new Bundle();
     DiagnosticPlatform(Context context) {
         this.context = context;
-        writePolicy = new WritePolicy(context);
+        advancedPolicy = new AdvancedPolicy(context);
         displays = context.getSystemService(DisplayManager.class);
         inputs = context.getSystemService(InputManager.class);
         router = inputs == null ? null : new InputRouter(new AndroidInputBackend(inputs),new AndroidRouteJournal(context));
@@ -163,9 +163,15 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         latest=b;
         return new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,route,focusKnown,focused);
     }
-    @Override public boolean writesEnabled() { return writePolicy.enabled(); }
+    boolean advancedEnabled() { return advancedPolicy.enabled(); }
+    @Override public boolean allows(CorePolicy.Action action) {
+        return gamecenter.core.ActionAuthorization.allows(action,advancedEnabled());
+    }
+    @Override public boolean allowsHome() { return gamecenter.core.ActionAuthorization.allowsHome(advancedEnabled()); }
+    @Override public boolean allowsInputRecovery() { return advancedEnabled(); }
     @Override public CoreService.Cleanup cleanupInput(boolean staleOnly) throws Exception {
-        if(!writePolicy.enabled()||router==null)return CoreService.Cleanup.NONE;
+        if(router==null)return CoreService.Cleanup.NONE;
+        if(!advancedEnabled())return router.ownedCount()==0&&router.unresolvedCount()==0?CoreService.Cleanup.NONE:CoreService.Cleanup.BLOCKED;
         if(router.unresolvedCount()!=0)return CoreService.Cleanup.BLOCKED;
         var r=staleOnly?router.releaseStaleOne():router.releaseAll(false,16);
         if(r==InputRouter.Result.NO_CHANGE)return CoreService.Cleanup.NONE;
@@ -174,7 +180,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         return router.ownedCount()==0?CoreService.Cleanup.NONE:CoreService.Cleanup.BLOCKED;
     }
     @Override public CoreService.Cleanup recoverInput() throws Exception {
-        if(!writePolicy.enabled()||router==null||new StartupPolicy(context).read().run())
+        if(!advancedPolicy.enabled()||router==null||new StartupPolicy(context).read().run())
             return CoreService.Cleanup.BLOCKED;
         var r=router.recoverUnresolvedOne();
         return r==InputRouter.Result.CHANGED?CoreService.Cleanup.CHANGED:
@@ -182,12 +188,12 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     }
     @Override public boolean verifiedProgress(CorePolicy.Action action) {return action==CorePolicy.Action.BIND_INPUT&&progress;}
     @Override public void returnHome(int displayId, CorePolicy.Snapshot expected) throws Exception {
-        if(!writesEnabled()||!new StartupPolicy(context).read().run())throw new SecurityException("read-only build");
+        if(!allowsHome()||!new StartupPolicy(context).read().run())throw new SecurityException("Home authorization required");
         ExternalDisplayActions.returnHome(displayId,expected);
     }
     @Override public void perform(CorePolicy.Action action, CorePolicy.Snapshot expected) {
         progress=false;
-        if (!writePolicy.enabled() || !new StartupPolicy(context).read().run() || expected.hdmi() == null) throw new UnsupportedOperationException("read-only diagnostic build");
+        if (!allows(action) || !new StartupPolicy(context).read().run() || expected.hdmi() == null) throw new SecurityException("action not authorized");
         try {
             if (action != CorePolicy.Action.BIND_INPUT) { ExternalDisplayActions.perform(action,expected); return; }
             if(router==null)throw new IllegalStateException("input service unavailable");

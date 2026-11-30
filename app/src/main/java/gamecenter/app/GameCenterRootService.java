@@ -40,12 +40,12 @@ public final class GameCenterRootService extends RootService {
             if (command == CoreService.Command.STATUS && refresh) core.onObservationChanged();
             CoreService.Status state = core.submit(command).get(16, TimeUnit.SECONDS);
             if ((command == CoreService.Command.START || command == CoreService.Command.RESTART || command == CoreService.Command.REPAIR || command == CoreService.Command.REPAIR_ENV)
-                && platform.writesEnabled() && new StartupPolicy(this).read().run()) home.start();
+                && platform.allowsHome() && new StartupPolicy(this).read().run()) home.start();
             Bundle b = platform.diagnostics();
             b.putBoolean("homeObserver",home.running());
             b.putString("state", state.state().name());
             b.putString("reason", state.reason());
-            b.putBoolean("readOnly", !platform.writesEnabled());
+            b.putBoolean("advancedEnabled", platform.advancedEnabled());
             b.putString("pending", state.pending().name());
             b.putString("logs",core.recentLog());
             return b;

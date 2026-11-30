@@ -189,11 +189,34 @@ public final class CoreTests {
             Thread.sleep(180); check(ownPlatform.calls.get()==1,"handoff retries cancelled for game");
         }
         Fake diagnostic=new Fake(snap(HD,Frontend.DECK,Input.NEEDS_BIND,true)) {
-            @Override public boolean writesEnabled(){return false;}
+            @Override public boolean allows(Action action){return ActionAuthorization.allows(action,false);}
         };
         try(CoreService c=new CoreService(diagnostic,80)) {
             var state=cmd(c,START);
-            check(state.pending()==Action.BIND_INPUT&&state.state()==State.DEGRADED&&diagnostic.calls.get()==0,"read-only plans never perform writes");
+            check(state.pending()==Action.BIND_INPUT&&state.state()==State.DEGRADED&&diagnostic.calls.get()==0,"unapproved input binding never executes");
+        }
+        check(ActionAuthorization.allows(Action.RESTORE_LAUNCHER,false),"launcher recovery enabled without advanced grant");
+        check(!ActionAuthorization.allows(Action.BIND_INPUT,false)&&!ActionAuthorization.allows(Action.APPLY_DISPLAY,false)&&!ActionAuthorization.allows(Action.RESTORE_FOCUS,false)&&!ActionAuthorization.allowsHome(false),"advanced actions independently guarded");
+        check(ActionAuthorization.allows(Action.BIND_INPUT,true)&&ActionAuthorization.allowsHome(true),"explicit advanced authorization");
+        Fake reconnect=new Fake(snap(null,Frontend.EMPTY,Input.NONE,false)){
+            @Override public boolean allows(Action action){return ActionAuthorization.allows(action,false);}
+            @Override public void perform(Action action,Snapshot expected){
+                if(action!=Action.RESTORE_LAUNCHER)throw new AssertionError("unexpected action");
+                calls.incrementAndGet();snapshot=snap(expected.hdmi(),Frontend.DECK,Input.NONE,true);
+            }
+        };
+        try(CoreService cc=new CoreService(reconnect,80)){
+            cmd(cc,START);
+            reconnect.snapshot=snap(HD,Frontend.UNKNOWN,Input.NONE,false);cc.onObservationChanged();
+            check(cmd(cc,STATUS).state()==State.RECOVERING&&reconnect.calls.get()==0,"transient unknown HDMI never writes");
+            reconnect.snapshot=snap(HD,Frontend.EMPTY,Input.NONE,false);
+            awaitState(cc,State.READY,2000);
+            check(reconnect.calls.get()==1,"hotplug settling restores launcher without advanced grant");
+            reconnect.snapshot=snap(null,Frontend.EMPTY,Input.NONE,false);cc.onObservationChanged();awaitState(cc,State.IDLE,1000);
+            Display newHd=new Display(7,"physical-A",1920,1080,1920,1080);
+            reconnect.snapshot=snap(newHd,Frontend.EMPTY,Input.NONE,false);cc.onObservationChanged();awaitState(cc,State.READY,2000);
+            check(reconnect.calls.get()==2,"new logical display session restores again");
+            cmd(cc,STOP);cc.onObservationChanged();check(cmd(cc,STATUS).state()==State.STOPPED&&reconnect.calls.get()==2,"manual stop still prevents automatic launch");
         }
         String javaDump="Input Manager Service (Java) State:\n  Static Associations:\n    port: x display: 1\n  mAdditionalDisplayInputProperties:\n";
         check(SystemObservation.associations(javaDump).known()&&SystemObservation.associations(javaDump).entries().isEmpty(),"global empty map");
