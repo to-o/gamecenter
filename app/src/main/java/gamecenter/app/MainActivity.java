@@ -248,8 +248,7 @@ public final class MainActivity extends Activity {
                     if(destroyed || attempt != generation)return;
                     busy = false;
                     if(confirmed) {
-                        if(restartAfter) requestRestart(service.asBinder());
-                        else finishStop();
+                        requestTermination(service.asBinder(),restartAfter);
                     }
                     else {output.setText("停止调度或清理未确认，保留服务连接以便恢复。");renderButtons();}
                 });
@@ -261,7 +260,7 @@ public final class MainActivity extends Activity {
         if(requested){stopOnly=true;output.setText("连接完成后执行停止；不会启动业务。");renderButtons();}
         else bindCore(true);
     }
-    private void requestRestart(IBinder binder) {
+    private void requestTermination(IBinder binder,boolean restartAfter) {
         int oldPid=lastPid;
         restartPending=true;
         restartBinder=binder;
@@ -270,24 +269,32 @@ public final class MainActivity extends Activity {
             clearRestartWait();
             releaseBinding();
             requested=false;remote=null;busy=false;
-            restartingPid=oldPid;
-            connect();
+            if(restartAfter){
+                restartingPid=oldPid;
+                connect();
+            }else{
+                lastPid=-1;lastSnapshot=null;
+                dashboard.snapshot(null);
+                output.setText("已确认 Root 服务退出，资源清理完成。");
+                renderButtons();
+            }
         });
         try {
             binder.linkToDeath(restartDeath,0);
             RootService.stop(daemonIntent());
-            output.setText("等待旧 Root 服务进程退出；退出后才重新启动。");
+            output.setText(restartAfter?"等待旧 Root 服务进程退出；退出后才重新启动。":"等待 Root 服务进程退出确认……");
             renderButtons();
             output.postDelayed(()->{
                 if(!destroyed&&restartPending&&restartBinder==binder){
                     clearRestartWait();
-                    output.setText("旧进程退出未确认，未重新启动。请检查连接后手动恢复。");
+                    generation++;releaseBinding();remote=null;requested=false;busy=false;stopOnly=false;
+                    output.setText("Root 服务退出未确认，未重新启动；请手动连接检查。");
                     renderButtons();
                 }
             },15000);
         } catch(Exception e) {
             clearRestartWait();
-            output.setText("重启请求失败："+e.getClass().getSimpleName());
+            output.setText("停止进程请求失败："+e.getClass().getSimpleName());
             renderButtons();
         }
     }
@@ -301,18 +308,6 @@ public final class MainActivity extends Activity {
         ServiceConnection old=binding;
         binding=null;
         if(old!=null)try{RootService.unbind(old);}catch(RuntimeException ignored){}
-    }
-    private void finishStop() {
-        generation++;stopOnly=false;
-        remote = null;
-        busy = false;
-        try {
-            RootService.stop(daemonIntent());
-            releaseBinding();
-            output.setText("已提交停止请求；进程退出需进一步验证。");
-        } catch (RuntimeException e) {
-            output.setText("停止请求异常：" + e.getClass().getSimpleName());
-        } finally { requested = false; renderButtons(); }
     }
     @Override protected void onResume(){
         super.onResume();visible=true;

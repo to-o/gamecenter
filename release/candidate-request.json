@@ -1,4 +1,4 @@
 {
   "version": "0.4.3-candidate",
-  "reason": "Lifecycle split, explicit offline stop and resilient HDMI sessions"
+  "reason": "Lifecycle split and HDMI recovery; common stop/restart process exit confirmation"
 }
