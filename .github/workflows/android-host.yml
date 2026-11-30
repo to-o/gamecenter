@@ -2,7 +2,7 @@ name: Android host compile
 on:
   push:
     branches: ["develop/core-foundation"]
-    paths: ["app/**", "core/**", "magisk/**", "*.gradle", "gradle.properties", ".github/workflows/android-host.yml", ".github/workflows/release-candidate.yml"]
+    paths: ["app/**", "core/**", "*.gradle", "gradle.properties", ".github/workflows/android-host.yml", ".github/workflows/release-candidate.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,13 +33,11 @@ jobs:
           cp app/build/outputs/apk/release/app-release-unsigned.apk dist/GameCenter-readonly-UNSIGNED.apk
           gradle --no-daemon :app:assembleRelease --stacktrace -PgamecenterTrialWrites=true
           cp app/build/outputs/apk/release/app-release-unsigned.apk dist/GameCenter-trial-UNSIGNED.apk
-      - name: Verify and package one-shot boot source
+      - name: Verify manual lifecycle and checksums
         run: |
-          sh -n magisk/service.sh
-          sh magisk/service.sh --self-test
-          chmod 0755 magisk/service.sh
-          (cd magisk && zip -X ../dist/GameCenter-Magisk-prototype.zip module.prop service.sh)
-          (cd dist && sha256sum *.apk *.zip > SHA256SUMS)
+          set -euo pipefail
+          python3 tests/check-manual-lifecycle.py
+          (cd dist && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: GameCenter-UNSIGNED-compile-only

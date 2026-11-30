@@ -1,4 +1,4 @@
-name: Signed candidate and boot package
+name: Signed manual candidate
 on:
   push:
     branches: ["develop/core-foundation"]
@@ -40,8 +40,7 @@ jobs:
           mkdir -p build/core-test
           javac --release 17 -Xlint:all -Werror -d build/core-test $(find core/src/main/java core/src/test/java -name '*.java')
           java -cp build/core-test gamecenter.core.CoreTests
-          sh -n magisk/service.sh
-          sh magisk/service.sh --self-test
+          python3 tests/check-manual-lifecycle.py
           gradle --no-daemon :app:assembleRelease -PgamecenterTrialWrites="$TRIAL_WRITES"
       - name: Sign with existing project key and verify certificate
         env:
@@ -71,13 +70,12 @@ jobs:
           test "$actual" = "$expected"
           "$tools/zipalign" -c -p 4 dist/GameCenter.apk
           "$tools/aapt" dump badging dist/GameCenter.apk | grep -q "package: name='io.github.to_o.gamecenter'"
-      - name: Package one-shot Magisk module
+      - name: Verify manual-only APK and checksum
         run: |
           set -euo pipefail
-          mkdir -p dist
-          chmod 0755 magisk/service.sh
-          (cd magisk && zip -X ../dist/GameCenter-Magisk.zip module.prop service.sh)
-          (cd dist && sha256sum GameCenter.apk GameCenter-Magisk.zip > SHA256SUMS)
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree dist/GameCenter.apk AndroidManifest.xml > "$RUNNER_TEMP/gamecenter-manifest.txt"
+          ! grep -E 'BootstrapService|BOOT_COMPLETED|LOCKED_BOOT_COMPLETED|QUICKBOOT_POWERON' "$RUNNER_TEMP/gamecenter-manifest.txt"
+          (cd dist && sha256sum GameCenter.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: GameCenter-signed-candidate

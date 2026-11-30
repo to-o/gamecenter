@@ -1,27 +1,12 @@
 # GameCenter
 
-面向 Root Android 设备的独立 HDMI 游戏主机管理系统，优先支持 Galaxy Z Flip5 / One UI 8。
+面向 Root Android 设备的独立 HDMI 游戏主机管理系统，优先支持 Galaxy Z Flip5 / One UI 8 的折叠外屏。
 
-## 第一阶段目标
+## 当前架构（0.4.0 Manual First）
 
-- 开机自动启动与单一核心服务；异常退出后手动恢复。
-- 自动识别并绑定外接游戏手柄，恢复 HDMI 输入焦点。
-- 提供可独立使用的管理界面，支持服务状态、启停、重启、一键修复及日志。
+- 打开 App 不启动核心；用户点击启动或明确重启才连接/启动单一 Root daemon。退出管理界面后已启动的核心继续处理 HDMI 与手柄事件，主动停止或异常退出不自动拉起。
+- 取消全部 GameCenter 开机启动入口、Magisk ZIP、自启开关；仅交付同签名 APK。手机原有 Magisk Root 环境保留。
+- 原生小外屏 UI + libsu/AIDL + 串行核心状态机；Jarn 为 HDMI 游戏前端。运行不依赖 ADB、Python、Termux。
+- 系统写入仍需明确试验授权；默认只读。实际物理手柄与特权操作验收仍未完成。
 
-## 架构
-
-采用原生 Android APK + 单一 Root 核心服务 + 一次性 Magisk 开机启动入口（无独立监督进程）。复用 Extend 的特权显示及输入路由接口；Jarn 作为外屏游戏前端。正式运行不依赖 ADB、Python 或 Termux。
-
-- [正式架构设计 v1.0](docs/architecture.md)
-- [开发及验收约定](AGENTS.md)
-- [历史研究、现有脚本与真机记录](https://github.com/to-o/android-external-game-launcher-research)
-- [Extend Fork（参考实现）](https://github.com/to-o/android-display-extend/tree/develop/gamepad-router)
-
-## 当前状态
-
-设计基线已确认。`develop/core-foundation` 已实现 Java 核心策略及串行调度，GitHub Actions 的 19 项模拟平台回归测试通过。Android Root Host、AIDL 和只读诊断 APK 原型已编译通过；按用户要求已移除常驻监督和心跳机制，改为一次性开机启动入口；新版本测试待确认。固定签名、实际 Root IPC、开机自启、系统写操作及实体手柄仍待真机验收。旧设备方案继续保留，待新实现通过验收后迁移。
-
-- [核心实现及验证记录](docs/core-foundation.md)
-
-- [Root Host](docs/root-host.md)
-- [开机启动与手动恢复](docs/boot-start.md)
+[架构设计](docs/architecture.md) · [手动生命周期](docs/boot-start.md) · [项目约定](AGENTS.md) · [真机记录](docs/tests/) · [历史研究](https://github.com/to-o/android-external-game-launcher-research)

@@ -45,6 +45,19 @@ public final class CoreTests {
         throw new AssertionError("expected "+state+", got "+last);
     }
     public static void main(String[] args) throws Exception {
+        check(ManualRunIntent.allowed(ManualRunIntent.encode(true)), "manual run authorization");
+        check(!ManualRunIntent.allowed(ManualRunIntent.encode(false)), "manual stop revokes authorization");
+        check(!ManualRunIntent.allowed("AUTO_RUN\n")&&!ManualRunIntent.allowed("AUTO_STOP\n"), "legacy automatic intent rejected");
+        check(!ManualRunIntent.allowed(null)&&!ManualRunIntent.allowed("MANUAL_RUN")&&!ManualRunIntent.allowed("CORRUPT"), "missing or corrupt intent rejected");
+        Fake cold=new Fake(snap(HD,Frontend.EMPTY,Input.NEEDS_BIND,false));
+        try(CoreService c=new CoreService(cold,80)){
+            c.onObservationChanged();cmd(c,REPAIR);cmd(c,REPAIR_ENV);c.onExternalHome(6);
+            check(cmd(c,STATUS).state()==State.STOPPED&&cold.calls.get()==0,"cold events never start core");
+            cmd(c,START);check(cold.calls.get()>0,"explicit start processes existing HDMI");
+            cmd(c,STOP);int before=cold.calls.get();
+            c.onObservationChanged();cmd(c,REPAIR_ENV);Thread.sleep(180);
+            check(cmd(c,STATUS).state()==State.STOPPED&&cold.calls.get()==before,"stopped events never restart core");
+        }
         decision(new Snapshot(false,false,false,false,null,Frontend.UNKNOWN,Input.UNKNOWN,false,false),
             true,false,State.WAIT_SYSTEM,Action.NONE,"boot gate");
         decision(new Snapshot(true,false,true,true,HD,Frontend.EMPTY,Input.NONE,false,false),

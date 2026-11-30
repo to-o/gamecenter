@@ -1,5 +1,5 @@
 {
-  "version": "0.3.3-candidate",
+  "version": "0.4.0-candidate",
   "trial_writes": true,
-  "reason": "Bound One UI activity sections and report current cover display"
+  "reason": "Manual-only lifecycle; APK-only release"
 }

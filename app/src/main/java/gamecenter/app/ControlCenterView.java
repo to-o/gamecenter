@@ -41,7 +41,7 @@ final class ControlCenterView extends LinearLayout {
     private final Map<String,Button> nav=new LinkedHashMap<>();
     private final Map<String,Button> actions=new LinkedHashMap<>();
     private Bundle data;
-    private boolean connected, pending, auto, run, trial;
+    private boolean connected, pending, run, trial;
     private String selected="overview";
 
     private final LinearLayout quick;
@@ -91,7 +91,7 @@ final class ControlCenterView extends LinearLayout {
         }
         primary=vertical();if(!compact)svc.addView(primary);
         controls=vertical();if(!compact)svc.addView(controls);if(!compact)space(left,12);
-        LinearLayout common=panel("常用功能","启动策略与设备恢复",CYAN);
+        LinearLayout common=panel("常用功能","设备恢复",CYAN);
         quick=vertical();common.addView(quick);
         Button link=styledButton("运行日志与故障诊断  ›",CYAN,false);link.setOnClickListener(x->navigate("logs"));common.addView(link,lp(-1,dp(50)));
         if(!compact)left.addView(common);
@@ -104,8 +104,8 @@ final class ControlCenterView extends LinearLayout {
         if(compact){
             right.addView(primary);right.addView(controls);
         }
-        LinearLayout policy=panel("启动策略","自启需配套 Magisk 模块",PURPLE);
-        policyValue=text("手动启动",compact?16:22,WHITE,true);policy.addView(policyValue);policySub=text("MANUAL_STOP",13,MUTED,false);policy.addView(policySub);
+        LinearLayout policy=panel("运行方式","仅由用户手动启动",PURPLE);
+        policyValue=text("手动启动",compact?16:22,WHITE,true);policy.addView(policyValue);policySub=text("退出界面不停止服务",13,MUTED,false);policy.addView(policySub);
         if(!compact){right.addView(policy);space(right,12);}
         LinearLayout rec=panel("最近运行日志","本次服务 · 最近 4 条",CYAN);if(!compact)right.addView(rec);
         recent=text("暂无记录",13,MUTED,false);recent.setLineSpacing(dp(4),1);rec.addView(recent);
@@ -189,8 +189,8 @@ final class ControlCenterView extends LinearLayout {
     }
     private void updateNav(){for(var e:nav.entrySet())e.getValue().setSelected(e.getKey().equals(selected));}
     Button action(String key,String label,View.OnClickListener click){
-        boolean advanced=key.equals("trial")||key.equals("recover")||(compact&&key.equals("auto"));
-        boolean common=key.equals("auto")||key.equals("repair");
+        boolean advanced=key.equals("trial")||key.equals("recover");
+        boolean common=key.equals("repair");
         LinearLayout container=advanced?options:common?quick:controls;
         int color=key.equals("stop")?RED:advanced?PURPLE:CYAN;
         Button b=styledButton(label,color,false);b.setOnClickListener(click);actions.put(key,b);
@@ -228,8 +228,8 @@ final class ControlCenterView extends LinearLayout {
     }
     TextView message(){return message;}
     void initialFocus(){Button b=actions.get("start");if(b!=null)b.requestFocus();}
-    void connection(boolean connected,boolean pending,boolean auto,boolean run,boolean trial){
-        this.connected=connected;this.pending=pending;this.auto=auto;this.run=run;this.trial=trial;
+    void connection(boolean connected,boolean pending,boolean run,boolean trial){
+        this.connected=connected;this.pending=pending;this.run=run;this.trial=trial;
         if(!connected)data=null;
         updatePrimary();redraw();
     }
@@ -245,7 +245,7 @@ final class ControlCenterView extends LinearLayout {
         if(mainStart!=null)mainStart.setContentDescription("一键启动或连接 Root 服务");
         if(mainRepair!=null)mainRepair.setContentDescription("一键修复游戏环境，"+(trial?"试验写入":"只读模式"));
         value(serviceValue,pending?"处理中":!connected?"未连接":stateNow.isEmpty()?"已连接":friendly(stateNow),pending?CYAN:stateNow.equals("READY")||stateNow.equals("GAMING")?GREEN:stateNow.equals("DEGRADED")?AMBER:connected?CYAN:MUTED);
-        serviceSub.setText(data==null?(run?"已保存运行意图 · 状态待确认":"无已验证的服务状态"):"PID "+data.getInt("pid",-1)+"  ·  UID "+data.getInt("rootUid",-1));
+        serviceSub.setText(data==null?(run?"曾请求运行 · 请手动连接确认":"请点击启动"):"PID "+data.getInt("pid",-1)+"  ·  UID "+data.getInt("rootUid",-1));
         boolean known=data!=null&&data.getBoolean("hdmiKnown",false);
         String hd=get("hdmi","");
         value(hdmiValue,!known?"未确认":hd.isEmpty()?"未连接":compact?"已连接":"HDMI 已连接",known&&!hd.isEmpty()?GREEN:MUTED);
@@ -256,8 +256,8 @@ final class ControlCenterView extends LinearLayout {
         int count=pad.isEmpty()||pad.equals("unknown")?-1:pad.equals("none visible")?0:pad.split("\\R").length;
         value(padValue,count<0?"未确认":count+" 个设备",count>0?CYAN:MUTED);
         padSub.setText(count<0?"等待输入枚举":count==0?"等待手柄连接":"路由："+get("route","UNKNOWN"));
-        value(policyValue,auto?"开机自启":"手动启动",auto?CYAN:WHITE);
-        policySub.setText((auto?"AUTO_":"MANUAL_")+(run?"RUN":"STOP")+(auto?" · 已保存意图":""));
+        value(policyValue,"手动启动",WHITE);
+        policySub.setText("退出界面不停止服务；异常需手动恢复");
         String state=get("state","—");
         field("process",data==null?"—":"PID "+data.getInt("pid",-1)+" / UID "+data.getInt("rootUid",-1),WHITE);
         field("mode",data==null?"—":data.getBoolean("readOnly",true)?"只读":"试验写入",data!=null&&!data.getBoolean("readOnly",true)?AMBER:WHITE);

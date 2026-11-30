@@ -1,17 +1,15 @@
-name: Boot startup checks
+name: Manual lifecycle checks
 on:
   push:
     branches: ["develop/core-foundation"]
-    paths: ["magisk/**", ".github/workflows/lifecycle-check.yml"]
+    paths: ["app/**", "core/**", "tests/check-manual-lifecycle.py", ".github/workflows/lifecycle-check.yml"]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  boot:
+  manual:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Validate one-shot boot shell
-        run: |
-          sh -n magisk/service.sh
-          sh magisk/service.sh --self-test
+      - name: Check manual-only entry points
+        run: python3 tests/check-manual-lifecycle.py

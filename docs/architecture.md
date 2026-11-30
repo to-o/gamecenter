@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | v1.1 架构基线（ADR-003） |
+| 版本 | v1.2 架构基线（ADR-004 Manual First） |
 | 日期 | 2026-11-29 |
 | 状态 | 设计方向已确认；实现与真机验收待完成 |
 | 主工程 | to-o/gamecenter |
@@ -13,19 +13,19 @@
 现有研究方案使用 Extend、Jarn、Shizuku 与两个 Python/ADB 监听脚本。独立 HDMI 启动及 UHD 外屏 1080p 逻辑分辨率热插拔恢复已通过实际测试；重启后监听进程消失、手柄关联丢失、Jarn 冷启动 Stage→Deck 失败，曾需人工恢复。手柄关联与输入焦点必须分别验证。
 
 第一期仅交付三个核心需求：
-1. 开机自动启动、单一常驻核心；异常退出由管理界面手动恢复。
+1. 手动启动、单一常驻核心；异常退出由管理界面手动恢复。
 2. 手柄自动识别、绑定 HDMI、重连及焦点恢复。
 3. 独立管理界面：状态、启停、重启、一键修复、日志。
 
-目标体验：重启后无需操作损坏的内屏，连接电视和打开手柄即可使用游戏中心；发生故障可通过外屏、scrcpy 或独立应急通道修复。游戏库、模拟器 ROM 管理、性能监控等暂不纳入第一期。
+目标体验：重启后从折叠外屏打开 App 并点击启动，再连接电视和手柄使用游戏中心；发生故障可通过外屏、scrcpy 或独立应急通道修复。游戏库、模拟器 ROM 管理、性能监控等暂不纳入第一期。
 
 ## 2. 架构决策 ADR-001
 
-采用 **原生 Android APK + 单一 Root 核心服务 + 一次性 Magisk 开机启动入口**。独立 GameCenter 仓库为正式主工程，Extend Fork 仅作为可复用代码与系统接口来源；Jarn 继续作为游戏前端。
+采用 **原生 Android APK + 手动启动的单一 Root 核心服务**。独立 GameCenter 仓库为正式主工程，Extend Fork 仅作为可复用代码与系统接口来源；Jarn 继续作为游戏前端。
 
 - 所有常驻业务由一个核心实例执行，控制器仅是代码模块，不是独立进程、守护脚本或重复调度器。
 - 管理界面独立于核心生命周期；界面退出不停止核心，核心退出也能经独立控制通道恢复。
-- Magisk 只负责开机就绪后发出一次启动请求并退出，不常驻监督、不心跳、不自动重启。核心故障由管理界面或独立应急通道手动恢复。
+- 不再提供 Magisk 开机模块或自启入口；仅手动启动，不常驻监督、不心跳、不自动重启。核心故障由管理界面或独立应急通道手动恢复。
 - 正式运行不依赖 Python、ADB、Termux、PRoot、MMRL、runit 或 WebUI 容器。ADB/scrcpy 可用于诊断及独立恢复。
 - 优先复用 Extend 的显示和输入特权接口，参考 Shizuku Root UserService、Binder；具体 root Java 进程托管和 IPC 注册方式需先原型验证，不假设普通 Service 自动取得 root。
 - 优先原生 API 和特权 Binder；必要时才评估局部 LSPosed/Framework 适配。
@@ -34,7 +34,6 @@
 ```mermaid
 flowchart TD
     UI["GameCenter APK 管理界面"] -->|"受控 Binder/AIDL"| Q
-    BOOT["Magisk 一次性开机入口"] --> Q
     UI -->|"核心离线：手动恢复"| MANUAL["独立特权控制入口"]
     MANUAL --> Q
     subgraph CORE["GameCenter Core：唯一业务常驻实例"]
@@ -69,7 +68,6 @@ flowchart TD
 | ServiceController | 状态、统一启停和命令接口，提供手动恢复接口 |
 | RecoveryController | 依赖恢复、有限重试、错误分类、诊断与一键修复 |
 | privileged | 特权接口、版本适配、权限检查、Binder death/reconnect、调用校验 |
-| magisk | 一次性启动，有限等待系统与用户就绪，遵循自启配置，完成后退出 |
 
 ## 4. 生命周期与状态机
 
@@ -99,7 +97,7 @@ stateDiagram-v2
     DEGRADED --> IDLE: HDMI 断开
 ```
 
-- 开机等待 boot_completed、必要系统服务及用户解锁；Direct Boot 只进行允许的健康检查，不绕过锁屏或自动解锁。首次解锁的恢复能力单独验证。
+- 用户明确启动后检查必要系统服务和用户解锁；不注册开机入口，不绕过锁屏。
 - DisplayListener 和 InputDeviceListener 回调统一投递至串行事件队列，去抖、按连接代次取消过期任务；耗时 Binder/IO 不阻塞 UI 主线程。
 - 已连接、已配置、已校验分别管理；失败不能永久标为完成。有限重试与退避；超限进入 DEGRADED 并允许手动修复。
 - 不设常驻 supervisor。用户 stop 后不自动拉起；异常退出后手动启动；restart 先确认旧实例退出再启动。
@@ -117,19 +115,19 @@ stateDiagram-v2
 
 - 依据 Android InputDevice 的 GAMEPAD/JOYSTICK 与 isExternal，过滤鼠标、普通键盘、内部和虚拟设备；不限定品牌及连接方式。
 - 复用 Extend IInputManager.addUniqueIdAssociationByDescriptor，兼容性回退须验证。使用 Descriptor 与物理 Display Unique ID；数字 ID 只用于当前操作，不持久化。
-- 开机、HDMI 重连、手柄新增/重连、Binder 恢复、手动修复均触发统一 reconcile。
+- 手动启动、HDMI 重连、手柄新增/重连、Binder 恢复、手动修复均触发统一 reconcile。
 - 系统关联必须读回并验证，内存缓存不能当作成功证据。区分本服务拥有的关联与用户/其他组件的关联；安全解绑/还原，避免覆盖非本服务配置；防止 input changed 自触发风暴。
 - scrcpy 控制内屏时保持外屏手柄关联；输入焦点可能仍需恢复，不以关联成功替代实体按键测试。
 - Home 仅处理指定外屏会话与手柄，避免系统 Home 被全局抢占；若系统策略在无障碍前消耗 Home，优先查证可用特权路径，必要时评估局部 Hook。
 
 ## 7. 管理界面及控制契约
 
-首页显示：核心状态、开机自启、依赖状态、物理 HDMI 与逻辑分辨率、Jarn/游戏状态、手柄连接/绑定、最近异常及日志。区分实际读回、请求中、失败及未知状态。
+首页显示：核心状态、手动运行方式、依赖状态、物理 HDMI 与逻辑分辨率、Jarn/游戏状态、手柄连接/绑定、最近异常及日志。区分实际读回、请求中、失败及未知状态。
 
-操作：启动、停止、重启、启用/禁用开机自启、一键修复、重新绑定手柄、恢复游戏中心、恢复外屏焦点、设置 1080p、查看/导出脱敏日志。支持电视 DPAD/手柄，也可在内屏经 scrcpy 操作。
+操作：启动、停止、重启、一键修复、重新绑定手柄、恢复游戏中心、恢复外屏焦点、设置 1080p、查看/导出脱敏日志。支持电视 DPAD/手柄，也可在内屏经 scrcpy 操作。
 
 统一控制命令（拟定契约，不代表已实现）：
-- status, start, stop, restart, repair, logs, enable, disable
+- status, start, stop, restart, repair, logs
 - rebind-input, restore-launcher, restore-focus, apply-display-policy
 
 Binder/AIDL 使用明确类型请求、权限校验、调用者 UID/签名验证、任务 ID 与结构化执行结果；不暴露任意 shell、任意系统命令或未认证网络接口。核心离线时，独立特权恢复入口仍可执行受限 start/restart/status。停止/重启服务不等同于停止游戏或重启手机。
@@ -143,20 +141,19 @@ gamecenter/
 ├── app/             # 管理界面 Android APK
 ├── core/            # 唯一后台业务服务
 ├── privileged/      # 系统特权 API / IPC
-├── magisk/          # 开机启动及独立恢复入口
 ├── tests/           # 单测、集成及验收
 ├── docs/
 └── .github/workflows/
 ```
 
-以上为目标结构。2026-11-29 ADR-003：取消独立监督模块、心跳、自动崩溃重启，保留业务级有限重试。当前开机等待有上限，超时需手动启动。Kotlin/Java 为主要实现语言；配置采用版本化 JSON，原子写入；日志有限保留、轮转及脱敏。APK 固定独立 applicationId、持久签名及递增 versionCode；GitHub Actions 构建、签名及校验 APK/证书指纹/SHA256，私钥只保存在用户安全备份及受控 Secrets，不进入仓库。新工程不能假定继承官方 Extend 签名或已配置 Secrets。最终交付一个 APK 和一个轻量 Magisk 启动模块。
+以上为目标结构。2026-11-29 ADR-003：取消独立监督模块、心跳、自动崩溃重启，保留业务级有限重试。2026-11-30 ADR-004：取消开机自动启动，改为纯手动启动；保留运行后的事件驱动业务。Kotlin/Java 为主要实现语言；配置采用版本化 JSON，原子写入；日志有限保留、轮转及脱敏。APK 固定独立 applicationId、持久签名及递增 versionCode；GitHub Actions 构建、签名及校验 APK/证书指纹/SHA256，私钥只保存在用户安全备份及受控 Secrets，不进入仓库。新工程不能假定继承官方 Extend 签名或已配置 Secrets。最终交付一个签名 APK。
 
 ## 9. 迁移与恢复
 
 1. 保留现有官方 Extend、Jarn 与 Python 原型，建立独立控制通道并核验。
 2. 先实现核心接口和只读诊断，验证 root 进程启动、IPC、服务健康及退出。
 3. 逐项迁移 HDMI、分辨率、前端、手柄、Home 逻辑，禁止旧新实例同时修改同一系统状态。
-4. 完成管理 UI、固定签名构建与一次性开机启动。先不替换官方 APK，不默认修改全局 Home、系统服务或内屏。
+4. 完成管理 UI、固定签名构建与手动生命周期。先不替换官方 APK，不默认修改全局 Home、系统服务或内屏。
 5. 真机验证通过后再停用旧 Python 监听，保留旧版与恢复操作说明。
 6. 确认独立恢复通道、首次解锁及回退后，才经用户同意做重启测试；不清除个人数据/游戏存档。
 
@@ -165,7 +162,7 @@ gamecenter/
 | 编号 | 工作 | 验收标准 | 当前状态 |
 |---|---|---|---|
 | GC-01 | Root 核心与 IPC | 一个核心实例，授权客户端可查询和控制，未授权拒绝 | 待开发 |
-| GC-02 | Magisk 一次性启动 | 开机就绪后按配置启动一次并退出；主动 stop 不被拉起；异常退出后手动恢复 | 待开发 |
+| GC-02 | 手动生命周期 | 打开 App 不启动；点击启动才运行；主动 stop 或异常退出不被拉起 | 0.4.0 实现，待验收 |
 | GC-03 | HDMI 与分辨率 | UHD 实际拔插、同 ID 模式变化和冷启动均恢复 1080p，内屏不变 | 旧原型部分验证 |
 | GC-04 | Jarn 恢复 | 冷/热启动均进入 HDMI Deck；不抢占游戏 | 旧原型部分验证 |
 | GC-05 | 手柄路由 | Switch Pro、GameSir 等实体手柄及多手柄，先后接入、休眠、HDMI 拔插均可操作外屏 | Extend 源码原型，未真机验收 |

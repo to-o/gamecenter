@@ -1,6 +1,0 @@
-id=gamecenter
-name=GameCenter Boot Starter
-version=0.1.2-prototype
-versionCode=3
-author=GameCenter
-description=One-shot opt-in boot launcher, no supervision. Not yet device verified.

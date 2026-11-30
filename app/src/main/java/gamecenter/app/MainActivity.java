@@ -29,7 +29,7 @@ public final class MainActivity extends Activity {
     private long generation;
     private TextView output;
     private ControlCenterView dashboard;
-    private Button connect, refresh, stop, autostart, repair, restart, trial, recover;
+    private Button connect, refresh, stop, repair, restart, trial, recover;
     private enum Request { START, STATUS, CACHED, REPAIR, REPAIR_ENV, RESTART, RECOVER_INPUT }
     private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean visible, cacheInFlight;
@@ -75,13 +75,12 @@ public final class MainActivity extends Activity {
         repair = dashboard.action("repair", "一键修复外屏与手柄", v -> repairAfterHandoff());
         restart = dashboard.action("restart", "重启", v -> stopForRestart(true));
         stop = dashboard.action("stop", "停止", v -> stop());
-        autostart = dashboard.action("auto", "开机自启", v -> toggleAuto());
         recover = dashboard.action("recover", "恢复遗留手柄绑定", v -> recoverInput());
         recover.setVisibility(BuildConfig.TRIAL_WRITES ? View.VISIBLE : View.GONE);
         trial = dashboard.action("trial", "系统操作试验模式", v -> toggleTrial());
         trial.setVisibility(BuildConfig.TRIAL_WRITES ? View.VISIBLE : View.GONE);
         output = dashboard.message();
-        output.setText(BuildConfig.TRIAL_WRITES ? "试验版默认只读；必须明确启用系统操作。" : "只读验证版；不会修改 HDMI 或手柄绑定。");
+        output.setText("请手动启动或连接核心服务；打开 App 不会启动服务。");
         setContentView(dashboard);
         dashboard.setOnApplyWindowInsetsListener((v,insets)->{
             android.graphics.Insets safe=insets.getInsets(android.view.WindowInsets.Type.systemBars()
@@ -104,9 +103,7 @@ public final class MainActivity extends Activity {
         restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0);
         StartupPolicy.Value policy = new StartupPolicy(this).read();
         stop.setEnabled(!busy && !restartPending && (remote != null || requested || policy.run()));
-        autostart.setText(policy.auto() ? "关闭开机自启" : "启用开机自启");
-        autostart.setEnabled(!busy && !restartPending && (policy.auto() || remote != null));
-        dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), policy.auto(), policy.run(), enabled);
+        dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), policy.run(), enabled);
         if(remote==null)lastSnapshot=null;
     }
     private void recoverInput() {
@@ -114,7 +111,7 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("人工恢复遗留绑定")
             .setMessage("先停止其他自动绑定组件并确认独立恢复通道可用。本操作停止核心调度，逐次处理一条遗留记录；若系统关联与历史意图完全一致，可能移除该关联。Android 无法证明归属。其他不同关联不会被删除。")
             .setNegativeButton("取消",null).setPositiveButton("确认恢复",(d,w)->{
-                if(persist(new StartupPolicy(this).read().auto(),false))query(Request.RECOVER_INPUT);
+                if(persist(false))query(Request.RECOVER_INPUT);
             }).show();
     }
     private void toggleTrial() {
@@ -129,20 +126,13 @@ public final class MainActivity extends Activity {
                 renderButtons();
             }).show();
     }
-    private boolean persist(boolean auto, boolean run) {
-        try { new StartupPolicy(this).write(new StartupPolicy.Value(auto, run)); return true; }
+    private boolean persist(boolean run) {
+        try { new StartupPolicy(this).write(new StartupPolicy.Value(run)); return true; }
         catch (Exception e) { output.setText("启动策略保存失败，未执行操作。"); return false; }
-    }
-    private void toggleAuto() {
-        StartupPolicy.Value policy = new StartupPolicy(this).read();
-        if (persist(!policy.auto(), policy.run())) {
-            output.setText(policy.auto() ? "已关闭开机自启。" : "已保存自启意图；需安装并验证 Magisk 启动模块。");
-            renderButtons();
-        }
     }
     private void connect() {
         if (requested || restartPending) return;
-        if (!persist(new StartupPolicy(this).read().auto(), true)) return;
+        if (!persist(true)) return;
         requested = true;
         generation++;
         long attempt = generation;
@@ -155,7 +145,7 @@ public final class MainActivity extends Activity {
         } catch (RuntimeException e) {
             requested = false;
             releaseBinding();
-            persist(new StartupPolicy(this).read().auto(),false);
+            persist(false);
             output.setText("连接失败：" + e.getClass().getSimpleName());
             renderButtons();
             return;
@@ -167,7 +157,7 @@ public final class MainActivity extends Activity {
                 requested=false;
                 remote=null;
                 releaseBinding();
-                persist(new StartupPolicy(this).read().auto(), false);
+                persist(false);
                 output.setText("Root 连接超时。请在小外屏检查 Magisk 授权；若授权窗口不可见，需使用独立 ADB/scrcpy 恢复通道。");
                 renderButtons();
             }
@@ -257,7 +247,7 @@ public final class MainActivity extends Activity {
     private void stop() { stopForRestart(false); }
     private void stopForRestart(boolean restartAfter) {
         if (busy || restartPending || (restartAfter && (remote==null||lastPid<=0))) return;
-        if (!persist(new StartupPolicy(this).read().auto(), false)) return;
+        if (!persist(false)) return;
         IRootControl service = remote;
         if (service != null) {
             busy = true; renderButtons();
