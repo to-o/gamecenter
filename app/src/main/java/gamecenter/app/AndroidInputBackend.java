@@ -9,7 +9,7 @@ import gamecenter.core.SystemObservation;
 import java.util.*;
 import java.lang.reflect.InvocationTargetException;
 
-/** Root-only candidate adapter, disabled in the shipping diagnostic configuration. */
+/** Root-only adapter for verified external controller associations. */
 final class AndroidInputBackend implements InputRouter.Backend {
     private final InputManager inputs;
     AndroidInputBackend(InputManager inputs) { this.inputs=Objects.requireNonNull(inputs); }

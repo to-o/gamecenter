@@ -25,14 +25,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - name: Build both unsigned candidate variants
+      - name: Build unsigned candidate
         run: |
           set -euo pipefail
           mkdir -p dist
-          gradle --no-daemon :app:assembleRelease --stacktrace -PgamecenterTrialWrites=false
-          cp app/build/outputs/apk/release/app-release-unsigned.apk dist/GameCenter-readonly-UNSIGNED.apk
-          gradle --no-daemon :app:assembleRelease --stacktrace -PgamecenterTrialWrites=true
-          cp app/build/outputs/apk/release/app-release-unsigned.apk dist/GameCenter-trial-UNSIGNED.apk
+          gradle --no-daemon :app:assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release-unsigned.apk dist/GameCenter-UNSIGNED.apk
       - name: Verify manual lifecycle and checksums
         run: |
           set -euo pipefail

@@ -1,5 +1,4 @@
 {
-  "version": "0.4.1-candidate",
-  "trial_writes": true,
-  "reason": "Default HDMI launcher recovery; separate advanced action authorization"
+  "version": "0.4.2-candidate",
+  "reason": "Remove global mode and experimental build; keep per-operation guards"
 }

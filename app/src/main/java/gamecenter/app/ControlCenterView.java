@@ -41,7 +41,7 @@ final class ControlCenterView extends LinearLayout {
     private final Map<String,Button> nav=new LinkedHashMap<>();
     private final Map<String,Button> actions=new LinkedHashMap<>();
     private Bundle data;
-    private boolean connected, pending, run, trial;
+    private boolean connected, pending, run;
     private String selected="overview";
 
     private final LinearLayout quick;
@@ -128,7 +128,7 @@ final class ControlCenterView extends LinearLayout {
             android.content.ClipboardManager cm=a.getSystemService(android.content.ClipboardManager.class);
             if(cm!=null){cm.setPrimaryClip(android.content.ClipData.newPlainText("GameCenter",log));android.widget.Toast.makeText(a,"已复制日志",android.widget.Toast.LENGTH_SHORT).show();}
         });logPanel.addView(copy,lp(-1,dp(50)));
-        LinearLayout settings=pages.get("settings"),adv=panel("高级设置","系统操作需明确授权",PURPLE);if(compact){settings.addView(policy);space(settings,8);}settings.addView(adv);options=vertical();adv.addView(options);space(settings,12);
+        LinearLayout settings=pages.get("settings"),adv=panel("故障恢复","仅在绑定异常时人工处理",PURPLE);if(compact){settings.addView(policy);space(settings,8);}settings.addView(adv);options=vertical();adv.addView(options);space(settings,12);
         LinearLayout about=panel("关于 GameCenter",BuildConfig.VERSION_NAME,CYAN);settings.addView(about);about.addView(text("统一 Root 核心服务 · HDMI 自动恢复",14,MUTED,false));
         message=text("启动后自动恢复 HDMI 游戏桌面。",compact?11:13,MUTED,false);
         message.setPadding(dp(6),dp(compact?4:8),dp(6),dp(compact?4:8));
@@ -189,7 +189,7 @@ final class ControlCenterView extends LinearLayout {
     }
     private void updateNav(){for(var e:nav.entrySet())e.getValue().setSelected(e.getKey().equals(selected));}
     Button action(String key,String label,View.OnClickListener click){
-        boolean advanced=key.equals("trial")||key.equals("recover");
+        boolean advanced=key.equals("recover");
         boolean common=key.equals("repair");
         LinearLayout container=advanced?options:common?quick:controls;
         int color=key.equals("stop")?RED:advanced?PURPLE:CYAN;
@@ -228,8 +228,8 @@ final class ControlCenterView extends LinearLayout {
     }
     TextView message(){return message;}
     void initialFocus(){Button b=actions.get("start");if(b!=null)b.requestFocus();}
-    void connection(boolean connected,boolean pending,boolean run,boolean trial){
-        this.connected=connected;this.pending=pending;this.run=run;this.trial=trial;
+    void connection(boolean connected,boolean pending,boolean run){
+        this.connected=connected;this.pending=pending;this.run=run;
         if(!connected)data=null;
         updatePrimary();redraw();
     }
@@ -243,7 +243,7 @@ final class ControlCenterView extends LinearLayout {
     private void redraw(){
         String stateNow=get("state","");
         if(mainStart!=null)mainStart.setContentDescription("一键启动或连接 Root 服务");
-        if(mainRepair!=null)mainRepair.setContentDescription("一键修复游戏环境，"+(trial?"高级操作已授权":"正常运行"));
+        if(mainRepair!=null)mainRepair.setContentDescription("一键修复游戏环境");
         value(serviceValue,pending?"处理中":!connected?"未连接":stateNow.isEmpty()?"已连接":friendly(stateNow),pending?CYAN:stateNow.equals("READY")||stateNow.equals("GAMING")?GREEN:stateNow.equals("DEGRADED")?AMBER:connected?CYAN:MUTED);
         serviceSub.setText(data==null?(run?"曾请求运行 · 请手动连接确认":"请点击启动"):"PID "+data.getInt("pid",-1)+"  ·  UID "+data.getInt("rootUid",-1));
         boolean known=data!=null&&data.getBoolean("hdmiKnown",false);
@@ -260,7 +260,7 @@ final class ControlCenterView extends LinearLayout {
         policySub.setText("退出界面不停止服务；异常需手动恢复");
         String state=get("state","—");
         field("process",data==null?"—":"PID "+data.getInt("pid",-1)+" / UID "+data.getInt("rootUid",-1),WHITE);
-        field("mode",data==null?"—":data.getBoolean("advancedEnabled",false)?"正常 · 高级授权":"正常运行",GREEN);
+        field("mode",data==null?"—":"正常运行",GREEN);
         field("state",state.equals("—")?"—":friendly(state)+" / "+state,state.equals("READY")||state.equals("GAMING")?GREEN:state.equals("DEGRADED")?AMBER:WHITE);
         String unlocked=get("userUnlocked","—");
         field("userUnlocked",unlocked.equals("true")?"已解锁":unlocked.equals("false")?"未解锁":unlocked,WHITE);

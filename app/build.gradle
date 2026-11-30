@@ -6,13 +6,10 @@ android {
         applicationId 'io.github.to_o.gamecenter'
         minSdk 30
         targetSdk 36
-        versionCode 15
-        versionName '0.4.1-candidate'
+        versionCode 16
+        versionName '0.4.2-candidate'
     }
     buildFeatures { aidl true; buildConfig true }
-    defaultConfig {
-        buildConfigField 'boolean', 'TRIAL_WRITES', providers.gradleProperty('gamecenterTrialWrites').orElse('false').get() == 'true' ? 'true' : 'false'
-    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

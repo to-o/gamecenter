@@ -13,9 +13,6 @@ public final class CoreService implements AutoCloseable {
     public enum Cleanup { NONE, CHANGED, BLOCKED }
     public interface Platform {
         Snapshot observe() throws Exception;
-        default boolean allows(Action action) { return true; }
-        default boolean allowsHome() { return true; }
-        default boolean allowsInputRecovery() { return true; }
         default boolean verifiedProgress(Action action) { return false; }
         default Cleanup cleanupInput(boolean staleOnly) throws Exception { return Cleanup.NONE; }
         default Cleanup recoverInput() throws Exception {return Cleanup.BLOCKED;}
@@ -94,7 +91,7 @@ public final class CoreService implements AutoCloseable {
                         case RECOVER_INPUT -> {
                             active=false; reset();
                             Cleanup recovered=Cleanup.BLOCKED;
-                            try {if(platform.allowsInputRecovery())recovered=platform.recoverInput();}
+                            try {recovered=platform.recoverInput();}
                             catch(Exception ignored){}
                             set(State.DEGRADED,recovered==Cleanup.CHANGED
                                 ? "one stale intent reconciled; check remaining records before stop"
@@ -128,11 +125,11 @@ public final class CoreService implements AutoCloseable {
         try {
             queue.schedule(()->{
                 homeQueued.set(false);
-                if(!active||closed||eventGeneration!=generation||!platform.allowsHome())return;
+                if(!active||closed||eventGeneration!=generation)return;
                 try {
                     Snapshot s=platform.observe();
                     if(!s.systemReady()||!s.unlocked()||!s.dependencyReady()||!s.displayKnown()
-                        ||s.hdmi()==null||s.hdmi().id()!=displayId||s.frontend()!=Frontend.GAME)return;
+                        ||s.hdmi()==null||s.hdmi().id()!=displayId||s.frontend()!=Frontend.GAME||s.input()!=Input.VERIFIED)return;
                     platform.returnHome(displayId,s);
                     automaticLauncher=true;
                     attempts.remove(Action.RESTORE_LAUNCHER);
@@ -203,9 +200,6 @@ public final class CoreService implements AutoCloseable {
         Decision d = CorePolicy.evaluate(s, active, automaticLauncher, manualFocus, manualManagement);
         if (d.action() == Action.NONE) {
             cancelRetry(); set(d.state(), d.reason(), s, Action.NONE, 0); return;
-        }
-        if (!platform.allows(d.action())) {
-            cancelRetry(); set(State.DEGRADED, "authorization required: " + d.action(), s, d.action(), 0); return;
         }
         int count = attempts.getOrDefault(d.action(), 0);
         if (count >= 3) {

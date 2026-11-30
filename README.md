@@ -2,11 +2,11 @@
 
 面向 Root Android 设备的独立 HDMI 游戏主机管理系统，优先支持 Galaxy Z Flip5 / One UI 8 的折叠外屏。
 
-## 当前架构（0.4.1 Manual First）
+## 当前架构（0.4.2 Manual First）
 
 - 打开 App 不启动核心；用户点击启动或明确重启才连接/启动单一 Root daemon。退出管理界面后已启动的核心继续处理 HDMI 与手柄事件，主动停止或异常退出不自动拉起。
 - 取消全部 GameCenter 开机启动入口、Magisk ZIP、自启开关；仅交付同签名 APK。手机原有 Magisk Root 环境保留。
 - 原生小外屏 UI + libsu/AIDL + 串行核心状态机；Jarn 为 HDMI 游戏前端。运行不依赖 ADB、Python、Termux。
-- 手动启动后默认恢复可信 HDMI 上的 Jarn；手柄绑定、分辨率、焦点与 Home 特权操作需独立高级授权。实体手柄仍待验收。
+- 手动启动后启用正常业务：Jarn 恢复、外接手柄绑定、UHD 逻辑分辨率策略、显式焦点修复及受限 Home 补偿。取消高级授权和试验构建；每项操作仍独立核对身份、冲突及运行状态，实体手柄仍待验收。
 
 [架构设计](docs/architecture.md) · [手动生命周期](docs/boot-start.md) · [项目约定](AGENTS.md) · [真机记录](docs/tests/) · [历史研究](https://github.com/to-o/android-external-game-launcher-research)

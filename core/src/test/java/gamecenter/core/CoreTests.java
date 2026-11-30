@@ -188,18 +188,46 @@ public final class CoreTests {
             ownPlatform.snapshot=snap(HD,Frontend.GAME,Input.NONE,true); coordinator.onObservationChanged(); cmd(coordinator,STATUS);
             Thread.sleep(180); check(ownPlatform.calls.get()==1,"handoff retries cancelled for game");
         }
-        Fake diagnostic=new Fake(snap(HD,Frontend.DECK,Input.NEEDS_BIND,true)) {
-            @Override public boolean allows(Action action){return ActionAuthorization.allows(action,false);}
+        Fake normal=new Fake(snap(HD,Frontend.DECK,Input.NEEDS_BIND,true)) {
+            @Override public void perform(Action action,Snapshot expected){
+                if(action!=Action.BIND_INPUT)throw new AssertionError("expected bind");
+                calls.incrementAndGet();snapshot=snap(HD,Frontend.DECK,Input.VERIFIED,true);
+            }
         };
-        try(CoreService c=new CoreService(diagnostic,80)) {
-            var state=cmd(c,START);
-            check(state.pending()==Action.BIND_INPUT&&state.state()==State.DEGRADED&&diagnostic.calls.get()==0,"unapproved input binding never executes");
+        try(CoreService cc=new CoreService(normal,80)){
+            cmd(cc,START);awaitState(cc,State.READY,2000);
+            check(normal.calls.get()==1,"manual start enables normal input binding");
+            cmd(cc,STOP);
         }
-        check(ActionAuthorization.allows(Action.RESTORE_LAUNCHER,false),"launcher recovery enabled without advanced grant");
-        check(!ActionAuthorization.allows(Action.BIND_INPUT,false)&&!ActionAuthorization.allows(Action.APPLY_DISPLAY,false)&&!ActionAuthorization.allows(Action.RESTORE_FOCUS,false)&&!ActionAuthorization.allowsHome(false),"advanced actions independently guarded");
-        check(ActionAuthorization.allows(Action.BIND_INPUT,true)&&ActionAuthorization.allowsHome(true),"explicit advanced authorization");
+        Fake normalDisplay=new Fake(snap(UHD,Frontend.DECK,Input.NONE,true)){
+            @Override public void perform(Action action,Snapshot expected){
+                if(action!=Action.APPLY_DISPLAY)throw new AssertionError("expected UHD policy");
+                calls.incrementAndGet();snapshot=snap(HD,Frontend.DECK,Input.NONE,true);
+            }
+        };
+        try(CoreService cc=new CoreService(normalDisplay,80)){
+            cmd(cc,START);awaitState(cc,State.READY,2000);
+            check(normalDisplay.calls.get()==1,"manual start enables verified UHD policy");
+        }
+        Fake normalFocus=new Fake(snap(HD,Frontend.DECK,Input.NONE,false)){
+            @Override public void perform(Action action,Snapshot expected){
+                if(action!=Action.RESTORE_FOCUS)throw new AssertionError("expected focus repair");
+                calls.incrementAndGet();snapshot=snap(HD,Frontend.DECK,Input.NONE,true);
+            }
+        };
+        try(CoreService cc=new CoreService(normalFocus,80)){
+            cmd(cc,START);check(normalFocus.calls.get()==0,"no unsolicited focus steal");
+            cmd(cc,REPAIR);awaitState(cc,State.READY,2000);
+            check(normalFocus.calls.get()==1,"explicit focus repair needs no extra mode");
+        }
+        Fake noPadHome=new Fake(snap(HD,Frontend.GAME,Input.NONE,true)){
+            @Override public void returnHome(int displayId,Snapshot expected){calls.incrementAndGet();}
+        };
+        try(CoreService cc=new CoreService(noPadHome,80)){
+            cmd(cc,START);cc.onExternalHome(HD.id());Thread.sleep(450);
+            check(noPadHome.calls.get()==0,"Home compensation requires verified input route");
+        }
         Fake reconnect=new Fake(snap(null,Frontend.EMPTY,Input.NONE,false)){
-            @Override public boolean allows(Action action){return ActionAuthorization.allows(action,false);}
             @Override public void perform(Action action,Snapshot expected){
                 if(action!=Action.RESTORE_LAUNCHER)throw new AssertionError("unexpected action");
                 calls.incrementAndGet();snapshot=snap(expected.hdmi(),Frontend.DECK,Input.NONE,true);
@@ -211,7 +239,7 @@ public final class CoreTests {
             check(cmd(cc,STATUS).state()==State.RECOVERING&&reconnect.calls.get()==0,"transient unknown HDMI never writes");
             reconnect.snapshot=snap(HD,Frontend.EMPTY,Input.NONE,false);
             awaitState(cc,State.READY,2000);
-            check(reconnect.calls.get()==1,"hotplug settling restores launcher without advanced grant");
+            check(reconnect.calls.get()==1,"hotplug settling restores launcher in normal mode");
             reconnect.snapshot=snap(null,Frontend.EMPTY,Input.NONE,false);cc.onObservationChanged();awaitState(cc,State.IDLE,1000);
             Display newHd=new Display(7,"physical-A",1920,1080,1920,1080);
             reconnect.snapshot=snap(newHd,Frontend.EMPTY,Input.NONE,false);cc.onObservationChanged();awaitState(cc,State.READY,2000);
