@@ -34,9 +34,9 @@ public final class MainActivity extends Activity {
     private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean visible, cacheInFlight;
     private Bundle lastSnapshot;
-    private boolean statusDirty;
+    private boolean statusDirty,compatible;
     private final Runnable refreshEvent=()->{
-        if(!visible||destroyed||remote==null)return;
+        if(!visible||destroyed||remote==null||!compatible)return;
         if(busy||restartPending||cacheInFlight){statusDirty=true;return;}
         statusDirty=false;
         query(Request.CACHED);
@@ -47,12 +47,12 @@ public final class MainActivity extends Activity {
         }
     };
     private void requestCached(){
-        if(!visible||destroyed||remote==null)return;
+        if(!visible||destroyed||remote==null||!compatible)return;
         statusDirty=true;
         if(!uiHandler.hasCallbacks(refreshEvent))uiHandler.postDelayed(refreshEvent,150);
     }
     private void listen(IRootControl service,boolean enabled){
-        if(service==null)return;
+        if(service==null||!compatible)return;
         worker.execute(()->{
             try{service.setStatusListener(listener,enabled);}catch(Exception ignored){}
             if(enabled)uiHandler.post(()->{if(remote==service)requestCached();});
@@ -67,16 +67,13 @@ public final class MainActivity extends Activity {
             if (destroyed || !requested || binding!=this) return;
             remote = IRootControl.Stub.asInterface(binder);
             generation++;
-            busy = false;
+            busy = false;compatible=false;
             renderButtons();
-            if(stopOnly){stopOnly=false;stopForRestart(false);}else {
-                if(visible)listen(remote,true);
-                query(Request.START);
-            }
+            if(stopOnly){stopOnly=false;stopForRestart(false);}else handshake();
         }
         @Override public void onServiceDisconnected(ComponentName name) {
             if(destroyed||binding!=this)return;
-            remote = null;
+            remote = null;compatible=false;
             busy = false;
             requested = false;
             stopOnly=false;
@@ -87,6 +84,34 @@ public final class MainActivity extends Activity {
             renderButtons();
         }
     }; }
+    /** Old daemons understand getStatus(false). Do not send new methods or START before handshake. */
+    private void handshake(){
+        IRootControl service=remote;
+        if(service==null)return;
+        busy=true;renderButtons();
+        long attempt=generation;
+        worker.execute(()->{
+            Bundle b=null;
+            try{b=service.getStatus(false);}catch(Exception ignored){}
+            Bundle result=b;
+            runOnUiThread(()->{
+                if(destroyed||generation!=attempt||remote!=service)return;
+                busy=false;
+                lastPid=result==null?-1:result.getInt("pid",-1);
+                compatible=CoreIdentity.matches(result);
+                lastSnapshot=result==null?null:new Bundle(result);
+                if(lastSnapshot!=null)lastSnapshot.putBoolean("versionMismatch",!compatible);
+                dashboard.snapshot(lastSnapshot);
+                if(!compatible){
+                    output.setText("核心版本不一致或无法确认；请点击重启（或停止后启动）。未发送 START。");
+                    renderButtons();return;
+                }
+                if(!persist(true)){renderButtons();return;}
+                if(visible)listen(remote,true);
+                query(Request.START);
+            });
+        });
+    }
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().setDecorFitsSystemWindows(false);
@@ -114,8 +139,8 @@ public final class MainActivity extends Activity {
     private void renderButtons() {
         connect.setEnabled(!requested && !busy && !restartPending);
         refresh.setEnabled(remote != null && !busy && !restartPending);
-        repair.setEnabled(remote != null && !busy && !restartPending);
-        recover.setEnabled(remote != null && !busy && !restartPending);
+        repair.setEnabled(remote != null && compatible && !busy && !restartPending);
+        recover.setEnabled(remote != null && compatible && !busy && !restartPending);
         restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0);
         RunIntentStore.Value policy = new RunIntentStore(this).read();
         stop.setEnabled(!busy && !restartPending);
@@ -137,7 +162,7 @@ public final class MainActivity extends Activity {
     private void connect() { bindCore(false); }
     private void bindCore(boolean stopping) {
         if (requested || restartPending) return;
-        if (!persist(!stopping)) return;
+        if (stopping && !persist(false)) return;
         stopOnly=stopping;confirmedStopped=false;
         requested = true;
         generation++;
@@ -205,7 +230,7 @@ public final class MainActivity extends Activity {
         },500);
     }
     private void sendRemote(gamecenter.core.CoreService.RemoteKey key){
-        if(lastSnapshot==null||!visible||busy||restartPending)return;
+        if(lastSnapshot==null||!compatible||!visible||busy||restartPending)return;
         query(Request.REMOTE,key);
     }
     private void query(Request request){query(request,null);}
@@ -213,7 +238,7 @@ public final class MainActivity extends Activity {
         IRootControl service = remote;
         long targetGeneration=lastSnapshot==null?-1:lastSnapshot.getLong("generation",-1);
         boolean passive=request==Request.CACHED;
-        if (service == null || busy || (passive&&cacheInFlight)) return;
+        if (service == null || busy || (!compatible&&request!=Request.STATUS) || (passive&&cacheInFlight)) return;
         if(passive)cacheInFlight=true;else busy=true;
         long attempt = generation;
         if(!passive)renderButtons();
@@ -229,7 +254,8 @@ public final class MainActivity extends Activity {
                     default -> service.execute(request.name(),-1);
                 };
                 if (b == null || b.containsKey("error")) {
-                    result = "调用失败：" + (b == null ? "无返回数据" : b.getString("error"));
+                    result = "调用未确认：" + (b == null ? "无返回数据" : b.getString("error")
+                        + (b.containsKey("taskId")?" · 任务 "+b.getLong("taskId")+" / "+b.getString("taskState","UNKNOWN"):""));
                 } else {
                     observed=b;
                     observedPid=b.getInt("pid",-1);
@@ -247,12 +273,16 @@ public final class MainActivity extends Activity {
                 }
                 if(!passive)busy = false;
                 if(snapshot!=null||request!=Request.REMOTE){
-                    lastPid=pid;lastSnapshot=snapshot==null?null:new Bundle(snapshot);dashboard.snapshot(snapshot);
+                    if(pid>0)lastPid=pid;
+                    lastSnapshot=snapshot==null?lastSnapshot:new Bundle(snapshot);
+                    if(lastSnapshot!=null)lastSnapshot.putBoolean("versionMismatch",!compatible);
+                    dashboard.snapshot(lastSnapshot);
                 }
                 if(restartingPid>0 && pid>0) {
                     output.setText((pid!=restartingPid?"已确认新 Root 进程":"进程 PID 未变化，重启未确认")+" · "+message);
                     restartingPid=-1;
-                } else if(!passive||snapshot==null)output.setText(message);
+                } else if(!compatible)output.setText("核心版本不一致；请重启或停止。");
+                else if(!passive||snapshot==null)output.setText(message);
                 if(!passive&&visible&&(request!=Request.REMOTE||snapshot==null))android.widget.Toast.makeText(this,output.getText(),android.widget.Toast.LENGTH_SHORT).show();
                 renderButtons();
                 if(statusDirty)requestCached();
@@ -296,7 +326,7 @@ public final class MainActivity extends Activity {
             if(destroyed||!restartPending||restartBinder!=binder)return;
             clearRestartWait();
             releaseBinding();
-            requested=false;remote=null;busy=false;
+            requested=false;remote=null;busy=false;compatible=false;
             if(restartAfter){
                 restartingPid=oldPid;
                 connect();
@@ -339,7 +369,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();visible=true;
-        if(remote!=null)listen(remote,true);
+        if(remote!=null&&compatible)listen(remote,true);
     }
     @Override protected void onPause(){
         visible=false;statusDirty=false;uiHandler.removeCallbacks(refreshEvent);

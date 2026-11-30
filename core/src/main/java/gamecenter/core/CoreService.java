@@ -74,11 +74,23 @@ public final class CoreService implements AutoCloseable {
         this.retryMillis = retryMillis;
         queue.setRemoveOnCancelPolicy(true);
     }
-    public CompletableFuture<Status> submit(Command command) {
+    /** Queue cancellation is atomic with the beginning of execution.
+     * Once running, do not claim cancellation; privileged operations may already have happened. */
+    public static final class Ticket extends CompletableFuture<Status> {
+        private final java.util.concurrent.atomic.AtomicInteger phase=new java.util.concurrent.atomic.AtomicInteger();
+        private boolean begin(){return phase.compareAndSet(0,1);}
+        public boolean cancelBeforeStart(){
+            if(!phase.compareAndSet(0,2))return false;
+            super.cancel(false);return true;
+        }
+        @Override public boolean cancel(boolean mayInterruptIfRunning){return cancelBeforeStart();}
+    }
+    public Ticket submit(Command command) {
         Objects.requireNonNull(command);
-        CompletableFuture<Status> result = new CompletableFuture<>();
+        Ticket result = new Ticket();
         try {
             queue.execute(() -> {
+                if(!result.begin())return;
                 try {
                     if(command!=Command.STATUS)log("command "+command);
                     switch (command) {
@@ -111,11 +123,11 @@ public final class CoreService implements AutoCloseable {
                             Cleanup recovered=Cleanup.BLOCKED;
                             try {recovered=platform.recoverInput();}
                             catch(Exception ignored){}
+                            try {platform.observe();}catch(Exception ignored){}
                             set(State.DEGRADED,recovered==Cleanup.CHANGED
                                 ? "one stale intent reconciled; check remaining records before stop"
                                 : recovered==Cleanup.NONE ? "no unresolved route; explicit stop to finish"
                                 : "manual route recovery not verified",null,Action.NONE,0);
-                            try {platform.observe();}catch(Exception ignored){}
                         }
                         case STATUS -> {}
                     }
@@ -126,10 +138,11 @@ public final class CoreService implements AutoCloseable {
         return result;
     }
     /** Explicit single-shot input, on the same queue as lifecycle and routing. */
-    public CompletableFuture<Status> remote(RemoteKey key,long expectedGeneration){
+    public Ticket remote(RemoteKey key,long expectedGeneration){
         Objects.requireNonNull(key);
-        var result=new CompletableFuture<Status>();
+        var result=new Ticket();
         try{queue.execute(()->{
+            if(!result.begin())return;
             try{
                 if(!active||closed||!platform.runRequested()||generation!=expectedGeneration||hdmi.identity==null)
                     throw new IllegalStateException("remote session expired");
@@ -180,6 +193,16 @@ public final class CoreService implements AutoCloseable {
         if(result==Cleanup.NONE&&displayRestored)set(State.STOPPED,"user stopped",null,Action.NONE,0);
         else set(State.DEGRADED,displayRestored?"stopped dispatch; input cleanup incomplete":"stopped dispatch; HDMI property cleanup incomplete",null,Action.NONE,0);
     }
+    /** Foreground events are hints only and run on the same serialized queue.
+     * Do not wake expensive probes for unrelated phone tasks without HDMI. */
+    public void onForegroundChanged(){
+        if(closed||!foregroundQueued.compareAndSet(false,true))return;
+        try{queue.schedule(()->{
+            foregroundQueued.set(false);
+            if(active&&hdmi.identity!=null)reconcile();
+        },500,TimeUnit.MILLISECONDS);}catch(RejectedExecutionException e){foregroundQueued.set(false);}
+    }
+    private final AtomicBoolean foregroundQueued=new AtomicBoolean();
     private final AtomicBoolean homeQueued=new AtomicBoolean();
     /** Only the known external game session may be returned to Jarn; no game termination. */
     public void onExternalHome(int displayId) {

@@ -15,6 +15,37 @@ public final class GameCenterRootService extends RootService {
     private DiagnosticPlatform platform;
     private HomeObserver home;
     private int allowedUid = -1;
+    private final java.util.concurrent.atomic.AtomicLong taskSequence=new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicBoolean mutationInFlight=new java.util.concurrent.atomic.AtomicBoolean();
+    private record Task(long id,String state) {}
+    private volatile Task lastTask=new Task(0,"NONE");
+    private Bundle taskError(long id,String state,String error){
+        Bundle b=new Bundle();CoreIdentity.put(b);b.putLong("taskId",id);b.putString("taskState",state);b.putString("error",error);return b;
+    }
+    private CoreService.Status await(CoreService.Ticket ticket,long id) throws Exception {
+        try{return ticket.get(16,TimeUnit.SECONDS);}
+        catch(java.util.concurrent.TimeoutException e){
+            if(ticket.cancelBeforeStart())throw new TaskTimeout(id,"CANCELLED_BEFORE_START");
+            if(ticket.isDone())return ticket.get();
+            throw new TaskTimeout(id,"RUNNING_UNCONFIRMED");
+        }
+    }
+    private static final class TaskTimeout extends Exception {
+        final long id;final String state;
+        TaskTimeout(long id,String state){this.id=id;this.state=state;}
+    }
+    private CoreService.Ticket track(CoreService.Ticket ticket,long id,CoreService.Command command){
+        ticket.whenComplete((state,error)->{
+            lastTask=new Task(id,ticket.isCancelled()?"CANCELLED_BEFORE_START":error==null?"COMPLETED":"FAILED");
+            try{
+                if(state!=null){
+                    if(state.lifecycle()!=CoreService.Lifecycle.RUNNING)home.close();
+                    else if(command!=null&&new RunIntentStore(this).read().run())home.start();
+                }
+            }finally{mutationInFlight.set(false);publishStatus();}
+        });
+        return ticket;
+    }
     private final RemoteCallbackList<IStatusListener> listeners=new RemoteCallbackList<>();
     // Notifications contain no privileged data. The authorized client reads cached status.
     private void publishStatus(){
@@ -32,7 +63,7 @@ public final class GameCenterRootService extends RootService {
         platform = new DiagnosticPlatform(this);
         platform.setStatusChanged(this::publishStatus);
         core = new CoreService(platform);
-        home = new HomeObserver(core::onExternalHome);
+        home = new HomeObserver(core::onExternalHome,core::onForegroundChanged);
         platform.register(core::onObservationChanged,core::onDisplayRemoved);
     }
     private void authorize() {
@@ -46,13 +77,24 @@ public final class GameCenterRootService extends RootService {
             if ((command == CoreService.Command.START || command == CoreService.Command.RESTART) && !new RunIntentStore(this).read().run()) {
                 command = CoreService.Command.STOP;
             }
-            if (command == CoreService.Command.STOP || command == CoreService.Command.RECOVER_INPUT) home.close();
-            if (command == CoreService.Command.STATUS && refresh) core.onObservationChanged();
-            CoreService.Status state = core.submit(command).get(16, TimeUnit.SECONDS);
-            if ((command == CoreService.Command.START || command == CoreService.Command.RESTART || command == CoreService.Command.REPAIR || command == CoreService.Command.REPAIR_ENV)
-                && state.lifecycle()==CoreService.Lifecycle.RUNNING && new RunIntentStore(this).read().run()) home.start();
-            if(state.lifecycle()!=CoreService.Lifecycle.RUNNING)home.close();
+            boolean mutating=command!=CoreService.Command.STATUS;
+            long id=0;
+            CoreService.Ticket ticket;
+            if(mutating){
+                if(!mutationInFlight.compareAndSet(false,true)){
+                    Task t=lastTask;return taskError(t.id(),"RUNNING_UNCONFIRMED","previous operation still running");
+                }
+                id=taskSequence.incrementAndGet();lastTask=new Task(id,"QUEUED_OR_RUNNING");
+                if(command==CoreService.Command.STOP||command==CoreService.Command.RECOVER_INPUT)home.close();
+                ticket=track(core.submit(command),id,command);
+            }else{
+                if(refresh)core.onObservationChanged();
+                ticket=core.submit(command);
+            }
+            CoreService.Status state = await(ticket,id);
             Bundle b = platform.diagnostics();
+            CoreIdentity.put(b);
+            Task t=lastTask;b.putLong("taskId",t.id());b.putString("taskState",t.state());
             b.putInt("pid",Process.myPid());b.putInt("rootUid",Process.myUid());
             b.putString("lifecycle",state.lifecycle().name());
             b.putLong("generation",state.generation());
@@ -62,7 +104,8 @@ public final class GameCenterRootService extends RootService {
             b.putString("pending", state.pending().name());
             b.putString("logs",core.recentLog());
             return b;
-        } catch (Exception e) {
+        } catch(TaskTimeout e){return taskError(e.id,e.state,"operation timeout; check status before retry");}
+        catch (Exception e) {
             Bundle b = new Bundle();
             b.putString("error", e.getClass().getSimpleName());
             return b;
@@ -82,8 +125,13 @@ public final class GameCenterRootService extends RootService {
                 long token=Binder.clearCallingIdentity();
                 try{
                     var key=CoreService.RemoteKey.valueOf(operation.substring(7));
-                    core.remote(key,expectedGeneration).get(16,TimeUnit.SECONDS);
-                }catch(Exception ex){Bundle b=new Bundle();b.putString("error","remote rejected or unconfirmed");return b;}
+                    if(!mutationInFlight.compareAndSet(false,true)){
+                        Task t=lastTask;return taskError(t.id(),"RUNNING_UNCONFIRMED","previous operation still running");
+                    }
+                    long id=taskSequence.incrementAndGet();lastTask=new Task(id,"QUEUED_OR_RUNNING");
+                    await(track(core.remote(key,expectedGeneration),id,null),id);
+                }catch(TaskTimeout ex){return taskError(ex.id,ex.state,"remote timeout; check status before retry");}
+                catch(Exception ex){Bundle b=new Bundle();b.putString("error","remote rejected or unconfirmed");return b;}
                 finally{Binder.restoreCallingIdentity(token);}
                 return query(CoreService.Command.STATUS,false);
             }

@@ -6,8 +6,11 @@ android {
         applicationId 'io.github.to_o.gamecenter'
         minSdk 30
         targetSdk 36
-        versionCode 23
-        versionName '0.5.5-candidate'
+        versionCode 24
+        versionName '0.5.6-candidate'
+        def revision = System.getenv('GITHUB_SHA') ?: 'local'
+        if (!(revision ==~ /[0-9a-f]{40}|local/)) throw new GradleException('Invalid build revision')
+        buildConfigField 'String', 'BUILD_COMMIT', '"' + revision + '"'
     }
     buildFeatures { aidl true; buildConfig true }
     compileOptions {

@@ -119,7 +119,7 @@ final class ControlCenterView extends LinearLayout {
         dev.addView(text("游戏手柄",compact?14:16,PURPLE,true));pads=text("尚未读取",compact?13:15,WHITE,false);dev.addView(pads);
         LinearLayout logPage=pages.get("manage"),diag=panel("系统诊断","最后一次已确认的服务观测",CYAN);logPage.addView(diag);
         detailRows=vertical();diag.addView(detailRows);
-        String[][] labels={{"process","Root 进程"},{"mode","运行模式"},{"lifecycle","核心生命周期"},{"state","业务状态"},{"userUnlocked","用户解锁"},{"route","输入路由"},{"frontend","外屏前台"},{"focus","显示焦点"},{"pending","待执行"},{"home","Home 事件源"},{"owned","本进程绑定"},{"unresolved","待核对记录"},{"error","检测异常"}};
+        String[][] labels={{"process","Root 进程"},{"version","界面 / 核心版本"},{"protocol","核心协议 / 构建"},{"task","最近操作"},{"mode","运行模式"},{"lifecycle","核心生命周期"},{"state","业务状态"},{"userUnlocked","用户解锁"},{"route","输入路由"},{"frontend","外屏前台"},{"focus","显示焦点"},{"pending","待执行"},{"home","Home 事件源"},{"owned","本进程绑定"},{"unresolved","待核对记录"},{"error","检测异常"}};
         for(String[] label:labels){
             LinearLayout row=horizontal();row.setPadding(0,dp(compact?5:8),0,dp(compact?5:8));TextView k=text(label[1],compact?12:14,MUTED,false),v=text("—",compact?12:14,WHITE,true);
             row.addView(k,new LayoutParams(0,-2,1));v.setGravity(Gravity.END);row.addView(v,new LayoutParams(0,-2,1));detailRows.addView(row);fields.put(label[0],v);
@@ -269,7 +269,7 @@ final class ControlCenterView extends LinearLayout {
         String stateNow=get("state","");
         String life=get("lifecycle","");
         String front=get("frontend","UNKNOWN");
-        boolean remoteReady=connected&&!pending&&life.equals("RUNNING")&&data!=null&&data.getBoolean("hdmiKnown",false)
+        boolean remoteReady=connected&&!pending&&data!=null&&!data.getBoolean("versionMismatch",false)&&life.equals("RUNNING")&&data!=null&&data.getBoolean("hdmiKnown",false)
             &&!get("hdmi","").isEmpty()&&data.getLong("generation",-1)>=0;
         if(remoteStatus!=null)remoteStatus.setText(remoteReady?(front.equals("DECK")?"电视游戏桌面 · 定向遥控":"电视前台："+front+" · 仅允许安全操作"):"等待 HDMI 与核心服务");
         for(var entry:remoteButtons.entrySet()){
@@ -295,7 +295,12 @@ final class ControlCenterView extends LinearLayout {
         policySub.setText("退出界面不停止服务；异常需手动恢复");
         String state=get("state","—");
         field("process",data==null?"—":"PID "+data.getInt("pid",-1)+" / UID "+data.getInt("rootUid",-1),WHITE);
-        field("mode",data==null?"—":"正常运行",GREEN);
+        boolean mismatch=data!=null&&data.getBoolean("versionMismatch",false);
+        field("version",BuildConfig.VERSION_NAME+" / "+get("coreVersion","旧版或未确认"),mismatch?AMBER:WHITE);
+        String commit=get("buildCommit","—");
+        field("protocol",data==null?"—":data.getInt("protocolVersion",-1)+" / "+commit.substring(0,Math.min(commit.length(),12)),mismatch?AMBER:WHITE);
+        field("task",data==null?"—":data.getLong("taskId",0)+" / "+get("taskState","—"),WHITE);
+        field("mode",data==null?"—":mismatch?"核心版本不一致":"正常运行",mismatch?AMBER:GREEN);
         field("lifecycle",life.equals("RUNNING")?"运行中":life.equals("STOPPED")?"已停止":life.equals("CLEANUP_REQUIRED")?"待清理":"—",life.equals("RUNNING")?GREEN:life.equals("CLEANUP_REQUIRED")?AMBER:WHITE);
         field("state",state.equals("—")?"—":friendly(state)+" / "+state,state.equals("READY")||state.equals("GAMING")?GREEN:state.equals("DEGRADED")?AMBER:WHITE);
         String unlocked=get("userUnlocked","—");

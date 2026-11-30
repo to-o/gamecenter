@@ -10,10 +10,11 @@ import java.util.function.IntConsumer;
 /** One optional One UI event source inside the root host. Not a watchdog. */
 final class HomeObserver implements AutoCloseable {
     private final IntConsumer listener;
+    private final Runnable foreground;
     private Thread worker;
     private java.lang.Process process;
     private long generation;
-    HomeObserver(IntConsumer listener){this.listener=listener;}
+    HomeObserver(IntConsumer listener,Runnable foreground){this.listener=listener;this.foreground=foreground;}
     synchronized void start() {
         if(worker!=null)return;
         long token=++generation;
@@ -24,8 +25,8 @@ final class HomeObserver implements AutoCloseable {
     private void read(long token) {
         java.lang.Process local=null;
         try {
-            local=new ProcessBuilder("/system/bin/logcat","-T","1","-v","brief",
-                "-s","PhoneWindowManagerExt:D","*:S").redirectErrorStream(true).start();
+            local=new ProcessBuilder("/system/bin/logcat","-b","main","-b","system","-b","events","-T","1","-v","brief",
+                "-s","PhoneWindowManagerExt:D","wm_set_resumed_activity:I","wm_task_moved:I","wm_task_removed:I","*:S").redirectErrorStream(true).start();
             synchronized(this) {
                 if(token!=generation)return;
                 process=local;
@@ -35,6 +36,8 @@ final class HomeObserver implements AutoCloseable {
                 for(String line;(line=reader.readLine())!=null;) {
                     synchronized(this) {if(token!=generation)return;}
                     if(line.length()>4096)continue;
+                    if(line.startsWith("I/wm_set_resumed_activity(")||line.startsWith("I/wm_task_moved(")
+                        ||line.startsWith("I/wm_task_removed(")){foreground.run();continue;}
                     Integer id=policy.accept(line,SystemClock.elapsedRealtime());
                     if(id!=null)listener.accept(id);
                 }

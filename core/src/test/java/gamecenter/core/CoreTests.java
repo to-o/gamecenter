@@ -501,6 +501,33 @@ public final class CoreTests {
             check(lowPower.calls.get()>0,"gamepad event still processed during game");
             cmd(c,STOP);
         }
+        CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
+        Fake delayed=new Fake(snap(null,Frontend.EMPTY,Input.NONE,false)){
+            @Override public Snapshot observe(){
+                entered.countDown();
+                try{release.await(2,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}
+                return super.observe();
+            }
+        };
+        try(CoreService c=new CoreService(delayed,80)){
+            var running=c.submit(START);
+            check(entered.await(1,TimeUnit.SECONDS)&&!running.cancelBeforeStart(),"running operation cannot claim cancellation");
+            var queued=c.submit(STOP);
+            check(queued.cancelBeforeStart()&&queued.isCancelled(),"queued operation cancelled before execution");
+            release.countDown();running.get(3,TimeUnit.SECONDS);
+            check(cmd(c,STATUS).lifecycle()==CoreService.Lifecycle.RUNNING,"cancelled stop never executes late");
+            cmd(c,STOP);
+        }
+        Fake foreground=new Fake(snap(physicalHd,Frontend.DECK,Input.NONE,true));
+        try(CoreService c=new CoreService(foreground,80)){
+            cmd(c,START);
+            foreground.snapshot=snap(physicalHd,Frontend.GAME,Input.NONE,true);
+            c.onForegroundChanged();awaitState(c,State.GAMING,2000);
+            foreground.snapshot=snap(physicalHd,Frontend.DECK,Input.NONE,true);
+            c.onForegroundChanged();awaitState(c,State.READY,2000);
+            check(foreground.calls.get()==0,"foreground hints refresh state without game interruption");
+            cmd(c,STOP);
+        }
         System.out.println("TOTAL PASS: "+passed);
     }
 }
