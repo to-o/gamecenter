@@ -68,14 +68,31 @@ check("ACTION_BATTERY_CHANGED" in monitor and "addThermalStatusListener" in moni
 check("new Intent(activity,TelemetryRootService.class)" in monitor and "CATEGORY_DAEMON_MODE" not in monitor
       and "GameCenterRootService" not in monitor+reader and "RunIntentStore" not in monitor+reader,
       "dedicated non-daemon capability, never HDMI")
-check("else if(allowed&&binding==null)bind();" in monitor and "if(connecting&&!hasSource)" in monitor
-      and monitor.count("remember(true)") == 1 and "if(!visible||closed||remote==null||inFlight)return;" in monitor,
-      "opt-in retained only after successful read in foreground")
+begin=monitor.split("private void bind(boolean explicit)",1)[1].split("private void sample()",1)[0]
+check("!explicit&&!access.automatic()" in begin and begin.index("saveAccess(MonitorAccess.RETRY)")<begin.index("RootService.bind(")
+      and "return prefs.edit().putString(ACCESS,next.name()).commit();" in monitor,
+      "one automatic attempt uses a durable latch before root")
+check("if(readAccess()==MonitorAccess.OFF)" in monitor and "if(connecting&&!hasSource)" in monitor
+      and "if(!saveAccess(MonitorAccess.GRANTED))" in monitor and "previousGrant&&remote!=null" in monitor,
+      "explicit off wins and cancelled UI reconnect can retain confirmed prior grant")
+check("hasWindowFocus()" in monitor and "if(monitor!=null)monitor.windowFocusChanged(focused);" in main
+      and "pageShown||closed" in monitor and "else retirePageConnection();" in monitor,
+      "only a visible focused monitor screen requests data")
+dashboard=(app / "java/gamecenter/app/ControlCenterView.java").read_text()
+monitor_card=(app / "java/gamecenter/app/DeviceStatusCard.java").read_text()
+check('dashboard.libraryAvailability(blocked==null)' in main and 'open.setVisibility(connected&&canOpen&&!pending?VISIBLE:GONE)' in dashboard
+      and 'start.setVisibility(!connected&&!pending?VISIBLE:GONE)' in dashboard, "one contextual TV action, gated by verified core state")
+check("monitorRow.addView(permission,action)" in monitor_card and "重新连接" in monitor_card
+      and "registerOnBackInvokedCallback(" in dashboard and "unregisterOnBackInvokedCallback(" in dashboard,
+      "inline consent control and native back for monitor/recovery")
+check(dashboard.index('dashboard.addView(tv,')<dashboard.index('addWithGap(dashboard,deviceStatus,')
+      and 'stop.setVisibility(inRecovery||page==Page.HOME&&connected?VISIBLE:GONE);' in dashboard,
+      "TV-first discovery preserves offline recovery")
 check('Binder.getCallingUid()!=allowedUid' in reader and monitorAidl.count("void ")==1
       and 'void readSample(boolean onDemandTemperature, ITelemetrySample callback);' in monitorAidl
       and 'if(onDemandTemperature)readTemperatures(result);' in reader,
       "fixed uid-checked read-only sample plus on-demand sensors")
 check('token!=generation){unbind(this);return;}' in monitor and 'generation!=token||request!=id' in monitor
-      and "if(!connecting||inFlight)disconnect();" in monitor and "handler.removeCallbacks(next)" in monitor,
+      and "if(!connecting||inFlight)retirePageConnection();" in monitor and "handler.removeCallbacks(next)" in monitor,
       "late bind, timeout, stale sample retired")
 print("TOTAL PASS:", passed)

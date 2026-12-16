@@ -26,24 +26,30 @@ final class ControlCenterView extends LinearLayout {
     private static final int DISABLED=0xff91a5bf;
     private static final int MATCH=LayoutParams.MATCH_PARENT, WRAP=LayoutParams.WRAP_CONTENT;
 
+    private enum Page {HOME, MONITOR, RECOVERY}
+    private Page page=Page.HOME;
+    private final Activity activity;
+    private final ScrollView scroll;
+    private android.window.OnBackInvokedCallback pageBack;
     private final FrameLayout frame;
     private final LinearLayout content, dashboard, controls, tv, primary, advanced, utility;
-    private final TextView title, tagline, service, signal, tvNote, window, recovery, message, version;
+    private final TextView title, tagline, tvHeading, service, signal, tvNote, window, recovery, message, version;
     private final DockArtwork artwork;
     private final DeviceStatusCard deviceStatus;
     private final Button expand;
-    private Button start, open;
+    private Button start, open, stop;
     private Bundle data;
     private Insets insets=Insets.NONE;
-    private boolean connected, pending, stopped, expanded;
+    private boolean connected, pending, stopped, canOpen;
     private int layoutClass=-1;
 
     ControlCenterView(Activity a) {
         super(a);
+        activity=a;
         setOrientation(VERTICAL);
         setBackground(shape(BG,BG,0,0));
 
-        ScrollView scroll=new ScrollView(a);
+        scroll=new ScrollView(a);
         scroll.setClipToPadding(false);
         addView(scroll,new LayoutParams(MATCH,0,1));
         frame=new FrameLayout(a);
@@ -67,9 +73,6 @@ final class ControlCenterView extends LinearLayout {
         tagline=label("电视游戏底座  /  HDMI",13,MUTED,false);
         content.addView(tagline,new LayoutParams(MATCH,WRAP));
 
-        deviceStatus=new DeviceStatusCard(a);
-        addWithGap(content,deviceStatus,8);
-
         dashboard=column();
         content.addView(dashboard,new LayoutParams(MATCH,WRAP));
         tv=column();
@@ -78,9 +81,9 @@ final class ControlCenterView extends LinearLayout {
 
         artwork=new DockArtwork();
         tv.addView(artwork,new LayoutParams(MATCH,dp(138)));
-        TextView hdmi=label("HDMI · 实际物理输出",13,CYAN,true);
-        hdmi.setAccessibilityHeading(true);
-        tv.addView(hdmi,new LayoutParams(MATCH,WRAP));
+        tvHeading=label("电视模式 · 实际 HDMI 输出",13,CYAN,true);
+        tvHeading.setAccessibilityHeading(true);
+        tv.addView(tvHeading,new LayoutParams(MATCH,WRAP));
         signal=label("",27,TEXT,true);
         signal.setLetterSpacing(-0.027f);
         addWithGap(tv,signal,3);
@@ -88,7 +91,7 @@ final class ControlCenterView extends LinearLayout {
         addWithGap(tv,tvNote,4);
 
         controls=column();
-        dashboard.addView(controls,new LayoutParams(MATCH,WRAP));
+        addWithGap(tv,controls,8);
         service=label("",13,MUTED,true);
         service.setPadding(dp(10),dp(4),dp(10),dp(4));
         service.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -100,16 +103,18 @@ final class ControlCenterView extends LinearLayout {
         addWithGap(controls,recovery,6);
         message=label("",13,MUTED,false);
         message.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        addWithGap(controls,message,6);
-
+        deviceStatus=new DeviceStatusCard(a);
+        deviceStatus.setNavigate(()->navigate(page==Page.MONITOR?Page.HOME:Page.MONITOR));
+        addWithGap(dashboard,deviceStatus,8);
+        addWithGap(content,message,5);
         expand=button("诊断与恢复",false);
         expand.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
-        expand.setOnClickListener(v->{ expanded=!expanded; renderExpanded(); });
-        addWithGap(controls,expand,12);
+        expand.setOnClickListener(v->navigate(page==Page.RECOVERY?Page.HOME:Page.RECOVERY));
+        addWithGap(content,expand,7);
         advanced=column();
         advanced.setBackground(shape(CARD,CARD,16,EDGE));
         advanced.setPadding(dp(12),dp(10),dp(12),dp(10));
-        addWithGap(controls,advanced,4);
+        addWithGap(content,advanced,6);
         window=label("",13,MUTED,false);
         advanced.addView(window,new LayoutParams(MATCH,WRAP));
         utility=column();
@@ -117,7 +122,7 @@ final class ControlCenterView extends LinearLayout {
         version=label("版本 "+ BuildConfig.VERSION_NAME,12,MUTED,false);
         addWithGap(advanced,version,4);
 
-        renderExpanded();
+        renderPage();
         render();
     }
 
@@ -130,7 +135,8 @@ final class ControlCenterView extends LinearLayout {
             if(key.equals("start"))start=b;else open=b;
         } else if(key.equals("stop")){
             // Keep stop reachable even offline so an older daemon can restore its owned mode.
-            controls.addView(b,controls.indexOfChild(expand),gapParams(6));
+            stop=b;
+            placeStop();
         } else {
             addWithGap(utility,b,6);
         }
@@ -149,6 +155,71 @@ final class ControlCenterView extends LinearLayout {
         render();
     }
     void snapshot(Bundle b){ data=b; render(); }
+    void libraryAvailability(boolean allowed){canOpen=allowed;render();}
+    boolean back(){
+        if(page==Page.HOME)return false;
+        navigate(Page.HOME);
+        return true;
+    }
+    private void navigate(Page target){
+        if(target==page)return;
+        page=target;
+        renderPage();
+        render();
+        scroll.scrollTo(0,0);
+        if(target==Page.RECOVERY)expand.requestFocus();
+    }
+    private void renderPage(){
+        boolean home=page==Page.HOME, monitor=page==Page.MONITOR;
+        title.setText(home?"GameCenter":monitor?"监测详情":"诊断与恢复");
+        tagline.setText(home?"电视游戏底座  /  HDMI":monitor?"设备状态 · 只读":"HDMI · 恢复和核心状态");
+        dashboard.setVisibility(page==Page.RECOVERY?GONE:VISIBLE);
+        tv.setVisibility(home?VISIBLE:GONE);
+        deviceStatus.pageExpanded(monitor);
+        deviceStatus.shown(page!=Page.RECOVERY);
+        expand.setVisibility(monitor?GONE:VISIBLE);
+        set(expand,home?"诊断与恢复  ›":"‹  返回首页");
+        expand.setContentDescription(home?"打开诊断与恢复":"返回首页");
+        advanced.setVisibility(page==Page.RECOVERY?VISIBLE:GONE);
+        message.setVisibility(monitor?GONE:VISIBLE);
+        placeStop();
+        layoutClass=-1;
+        requestLayout();
+        updateBack();
+    }
+    private void placeStop(){
+        if(stop==null)return;
+        boolean inRecovery=page==Page.RECOVERY;
+        LinearLayout target=inRecovery?utility:content;
+        if(stop.getParent()!=target){
+            if(stop.getParent() instanceof LinearLayout parent)parent.removeView(stop);
+            if(inRecovery)target.addView(stop,0,gapParams(6));
+            else target.addView(stop,target.indexOfChild(expand),gapParams(5));
+        }
+        stop.setVisibility(inRecovery||page==Page.HOME&&connected?VISIBLE:GONE);
+    }
+    @Override protected void onAttachedToWindow(){
+        super.onAttachedToWindow();
+        updateBack();
+    }
+    @Override protected void onDetachedFromWindow(){
+        clearBack();
+        super.onDetachedFromWindow();
+    }
+    private void updateBack(){
+        if(android.os.Build.VERSION.SDK_INT<33||!isAttachedToWindow())return;
+        if(page==Page.HOME){clearBack();return;}
+        if(pageBack!=null)return;
+        pageBack=this::back;
+        activity.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,pageBack);
+    }
+    private void clearBack(){
+        if(android.os.Build.VERSION.SDK_INT>=33&&pageBack!=null){
+            activity.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(pageBack);
+            pageBack=null;
+        }
+    }
     void safeInsets(Insets value){
         if(value.equals(insets))return;
         insets=value;
@@ -179,19 +250,19 @@ final class ControlCenterView extends LinearLayout {
         dashboard.setLayoutParams(gapParams(wide?22:compact?8:16));
         tv.setPadding(dp(compact?12:wide?22:17),dp(compact?10:17),dp(compact?12:wide?22:17),dp(compact?10:17));
         signal.setTextSize(compact?22:wide?32:27);
+        service.setVisibility(compact?GONE:VISIBLE);
+        updateTvHeading();
         artwork.setVisibility(wide?VISIBLE:GONE);
         tv.setLayoutParams(wide?new LayoutParams(0,WRAP,1.14f):new LayoutParams(MATCH,WRAP));
-        LayoutParams rail=wide?new LayoutParams(0,WRAP,1):gapParams(compact?8:12);
-        if(wide)rail.leftMargin=dp(20);
-        controls.setLayoutParams(rail);
+        LayoutParams rail=wide?new LayoutParams(0,WRAP,1):gapParams(compact?6:12);
+        if(wide&&page==Page.HOME)rail.leftMargin=dp(16);
+        deviceStatus.setLayoutParams(rail);
     }
 
-    private void renderExpanded(){
-        advanced.setVisibility(expanded?VISIBLE:GONE);
-        set(expand,expanded?"收起诊断与恢复  −":"诊断与恢复  +");
-        expand.setContentDescription(expanded?"收起诊断与恢复":"展开诊断与恢复");
+    private void updateTvHeading(){
+        String phase=String.valueOf(service.getContentDescription());
+        set(tvHeading,layoutClass==0?"电视模式 · "+phase:"电视模式 · 实际 HDMI 输出");
     }
-
     private void render() {
         boolean mismatch=connected&&data!=null&&data.getBoolean("versionMismatch");
         boolean valid=connected&&data!=null&&!mismatch;
@@ -219,12 +290,15 @@ final class ControlCenterView extends LinearLayout {
         }
         set(service,"●  "+phase);
         service.setContentDescription(phase);
-        set(signal,physical?modeLabel(actual):known?"未连接电视":"输出待检测");
+        updateTvHeading();
+        String physicalLabel=physical?modeLabel(actual):known?"未连接电视":"输出待检测";
+        set(signal,physicalLabel);
+        signal.setContentDescription("HDMI 实际物理输出："+physicalLabel);
         signal.setTextColor(physical&&data.getBoolean("physical1080p60")?GOOD:TEXT);
         artwork.setSignal(physical);
         set(tvNote, switch(front){
-            case "EMPTY" -> "电视空闲，等待打开花生。";
-            case "LIBRARY" -> "花生游戏库已在电视前台。";
+            case "EMPTY" -> canOpen?"电视空闲，可以打开花生。":"电视已检测到，等待核心就绪。";
+            case "LIBRARY" -> "花生游戏库在电视前台。是否铺满以电视为准。";
             case "GAME" -> "花生正在运行，不打扰。";
             case "OTHER" -> "电视已有应用，请退出后在手机外屏操作。";
             case "UNKNOWN" -> "前台未确认，暂不启动花生。";
@@ -253,10 +327,12 @@ final class ControlCenterView extends LinearLayout {
         String contentStatus=logical.isBlank()?"窗口可用尺寸：未确认":"窗口可用尺寸："+modeLabel(logical);
         if(physical)contentStatus+="\n窗口尺寸不能用来确认游戏是否全屏。";
         if(saved>=0)contentStatus+="\n显示恢复记录："+saved;
-        set(window,contentStatus);
+        set(window,"电视核心："+phase+"\nHDMI 实际输出："+physicalLabel+"\n"+contentStatus);
 
-        if(start!=null)start.setVisibility(connected?GONE:VISIBLE);
-        if(open!=null)open.setVisibility(connected?VISIBLE:GONE);
+        if(start!=null)start.setVisibility(!connected&&!pending?VISIBLE:GONE);
+        if(open!=null)open.setVisibility(connected&&canOpen&&!pending?VISIBLE:GONE);
+        primary.setVisibility(!connected&&!pending||connected&&canOpen&&!pending?VISIBLE:GONE);
+        placeStop();
     }
 
     private static String modeLabel(String mode){return mode.replace('x','×').replaceAll("\\s*Hz\\b"," Hz");}

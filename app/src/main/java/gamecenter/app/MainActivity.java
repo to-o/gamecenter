@@ -103,7 +103,7 @@ public final class MainActivity extends Activity {
                 if(!compatible){
                     output.setText(lastPid>0
                         ? "核心身份不匹配，未启动。点「重启核心」切换到当前版本。"
-                        : "未确认核心身份，未启动。请先「停止并恢复输出」，再启动核心。");
+                        : "未确认核心身份，未启动。请先「停止并恢复输出」，再启动电视模式。");
                     renderButtons();return;
                 }
                 if(!persist(true)){renderButtons();return;}
@@ -117,14 +117,14 @@ public final class MainActivity extends Activity {
         getWindow().setDecorFitsSystemWindows(false);
         dashboard = new ControlCenterView(this);
         monitor=new DeviceMonitor(this,dashboard.deviceStatus());
-        connect = dashboard.action("start", "启动核心", v -> connect());
+        connect = dashboard.action("start", "启动电视模式", v -> connect());
         refresh = dashboard.action("refresh", "刷新状态", v -> query(Request.STATUS));
         library = dashboard.action("library", "在电视打开花生", v -> query(Request.OPEN_LIBRARY));
         restart = dashboard.action("restart", "重启核心", v -> stopForRestart(true));
         stop = dashboard.action("stop", "停止并恢复输出", v -> stop());
         output = dashboard.message();
         output.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        output.setText("点「启动核心」检测电视。打开 GameCenter 不会自动启动核心或花生。");
+        output.setText("看设备状态不需要启动电视模式。");
         setContentView(dashboard);
         dashboard.setOnApplyWindowInsetsListener((v,insets)->{
             android.graphics.Insets safe=insets.getInsets(android.view.WindowInsets.Type.systemBars()
@@ -142,6 +142,7 @@ public final class MainActivity extends Activity {
         String blocked = libraryBlockedBy();
         library.setEnabled(blocked==null);
         library.setStateDescription(blocked);
+        dashboard.libraryAvailability(blocked==null);
         restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0);
         stop.setEnabled(!busy && !restartPending);
         dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), confirmedStopped);
@@ -149,7 +150,7 @@ public final class MainActivity extends Activity {
     }
     private String libraryBlockedBy() {
         if (busy || restartPending || awaitingLibrary) return "正在处理上一项操作";
-        if (remote==null) return "请先启动核心";
+        if (remote==null) return "请先启动电视模式";
         if (!compatible) return "请先切换到当前核心版本";
         Bundle s=lastSnapshot;
         if (s==null) return "电视输出未确认，请刷新状态";
@@ -386,6 +387,14 @@ public final class MainActivity extends Activity {
         ServiceConnection old=binding;
         binding=null;
         if(old!=null)try{RootService.unbind(old);}catch(RuntimeException ignored){}
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(monitor!=null)monitor.windowFocusChanged(focused);
+    }
+    @Override public void onBackPressed(){
+        if(dashboard!=null&&dashboard.back())return;
+        super.onBackPressed();
     }
     @Override protected void onResume(){
         super.onResume();visible=true;

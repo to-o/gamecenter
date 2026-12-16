@@ -16,10 +16,13 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import com.topjohnwu.superuser.ipc.RootService;
+import gamecenter.core.MonitorAccess;
 
 /** Page-lifetime observation. Root opt-in and non-daemon binding are independent of TV mode. */
 final class DeviceMonitor implements AutoCloseable {
-    private static final String ALLOWED="monitor_allowed";
+    private static final String LEGACY_ALLOWED="monitor_allowed", ACCESS="monitor_access";
+    // Android Activities can overlap during a fold. Serialize reading and the pre-bind latch.
+    private static final Object CONSENT_LOCK=new Object();
     private static final long INTERVAL_MS=2000, ROOT_TIMEOUT_MS=15000, SAMPLE_TIMEOUT_MS=1800, DETAIL_TIMEOUT_MS=3200;
     private final Activity activity;
     private final DeviceStatusCard card;
@@ -27,21 +30,25 @@ final class DeviceMonitor implements AutoCloseable {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final PowerManager power;
     private final PowerManager.OnThermalStatusChangedListener heat;
-    private boolean visible, closed, batteryRegistered, thermalRegistered, allowed, connecting, inFlight, detailsOpen, temperaturePending;
+    private boolean pageShown=true, previousGrant;
+    private boolean visible, closed, batteryRegistered, thermalRegistered, connecting, inFlight, detailsOpen, temperaturePending;
     private ServiceConnection binding;
+    private MonitorAccess access;
+    private String notice="";
     private IDeviceTelemetry remote;
-    private long generation, request;
+    private long generation, request, detailsEpoch;
 
     DeviceMonitor(Activity activity, DeviceStatusCard card){
         this.activity=activity;
         this.card=card;
         prefs=activity.getSharedPreferences("device_monitor",Context.MODE_PRIVATE);
-        allowed=prefs.getBoolean(ALLOWED,false);
+        access=readAccess();
         power=activity.getSystemService(PowerManager.class);
         heat=status->{if(visible)card.thermal(status);};
         card.setMonitorAction(this::toggle);
         card.setDetailsAction(this::toggleDetails);
-        card.reading(null,allowed,false,"");
+        card.setShownAction(this::pageShown);
+        show(null);
     }
 
     private final BroadcastReceiver battery=new BroadcastReceiver(){
@@ -77,8 +84,23 @@ final class DeviceMonitor implements AutoCloseable {
                 card.thermal(power.getCurrentThermalStatus());
             }catch(RuntimeException ignored){card.thermal(-1);}
         }
-        if(remote!=null)sample();
-        else if(allowed&&binding==null)bind();
+        foreground();
+    }
+    void windowFocusChanged(boolean focused){
+        if(focused)foreground();
+        else handler.removeCallbacks(next);
+    }
+    private void pageShown(boolean shown){
+        if(pageShown==shown)return;
+        pageShown=shown;
+        if(shown)foreground();
+        else retirePageConnection();
+    }
+    private void foreground(){
+        if(!visible||!pageShown||closed||!activity.hasWindowFocus())return;
+        if(remote!=null){
+            if(!handler.hasCallbacks(next))sample();
+        }else if(binding==null)bind(false);
     }
     void pause(){
         if(!visible)return;
@@ -89,37 +111,53 @@ final class DeviceMonitor implements AutoCloseable {
         handler.removeCallbacks(next);
         handler.removeCallbacks(sampleDeadline);
         // During the first Magisk prompt a callback may arrive while paused. Do not
-        // sample then; let this explicit authorization finish within the existing deadline.
-        if(!connecting||inFlight)disconnect();
-        card.reading(null,allowed,connecting,"");
+        // sample then; let this single authorization attempt finish within the existing deadline.
+        if(!connecting||inFlight)retirePageConnection();
+        show(null);
     }
     @Override public void close(){
         pause();
         closed=true;
+        retirePageConnection();
+    }
+    private void retirePageConnection(){
+        // On a fold/window transition preserve a previous grant only when the
+        // real service already connected and the attempt was retired by UI, not failure.
+        if(connecting&&previousGrant&&remote!=null&&readAccess()==MonitorAccess.RETRY)
+            saveAccess(MonitorAccess.GRANTED);
         disconnect();
     }
-    private void remember(boolean value){
-        if(allowed==value)return;
-        allowed=value;
-        prefs.edit().putBoolean(ALLOWED,value).apply();
+    private MonitorAccess readAccess(){
+        try{
+            String saved=prefs.getString(ACCESS,null);
+            Boolean legacy=prefs.contains(LEGACY_ALLOWED)?prefs.getBoolean(LEGACY_ALLOWED,false):null;
+            return MonitorAccess.restore(saved,legacy);
+        }catch(ClassCastException e){return MonitorAccess.RETRY;}
     }
+    private boolean saveAccess(MonitorAccess next){
+        access=next;
+        // A prompt is allowed only after the latch is durable, even if this Activity is destroyed.
+        return prefs.edit().putString(ACCESS,next.name()).commit();
+    }
+    private void show(Bundle sample){card.reading(sample,access,connecting,notice);}
     private void toggle(){
         if(!visible||closed)return;
-        if(allowed||binding!=null){
-            remember(false);
+        if(access==MonitorAccess.GRANTED||binding!=null){
             disconnect();
-            card.reading(null,false,false,"已停止详细监测。");
+            notice=saveAccess(MonitorAccess.OFF)?"":"已停用；未确认保存。";
+            show(null);
             card.temperatures(null,false);
         }else{
-            bind();
+            bind(true);
         }
     }
 
     private void toggleDetails(boolean open){
         detailsOpen=open;
+        detailsEpoch++;
         temperaturePending=open;
         if(!open)card.temperatures(null,false);
-        else if(allowed)card.temperatures(null,true);
+        else if(access==MonitorAccess.GRANTED)card.temperatures(null,true);
     }
     private final Runnable connectDeadline=()->{
         if(connecting)fail("读取权限未确认。请检查 Magisk 授权后重试。");
@@ -129,8 +167,19 @@ final class DeviceMonitor implements AutoCloseable {
     };
     private final Runnable next=this::sample;
 
-    private void bind(){
-        if(!visible||closed||binding!=null)return;
+    private void bind(boolean explicit){
+        if(!visible||!pageShown||closed||binding!=null||!activity.hasWindowFocus())return;
+        synchronized(CONSENT_LOCK){
+            access=readAccess();
+            if(!explicit&&!access.automatic()){show(null);return;}
+            previousGrant=access==MonitorAccess.GRANTED;
+            if(!saveAccess(MonitorAccess.RETRY)){
+                notice="未保存授权状态，未请求 Root。";
+                show(null);
+                return;
+            }
+        }
+        notice="";
         long token=++generation;
         ServiceConnection conn=new ServiceConnection(){
             @Override public void onServiceConnected(ComponentName name,IBinder binder){
@@ -151,27 +200,29 @@ final class DeviceMonitor implements AutoCloseable {
         };
         connecting=true;
         binding=conn;
-        card.reading(null,allowed,true,"等待只读权限…");
+        show(null);
         handler.postDelayed(connectDeadline,ROOT_TIMEOUT_MS);
         try{RootService.bind(new Intent(activity,TelemetryRootService.class),conn);}
         catch(RuntimeException e){fail("监测服务未启动，请检查 Root 授权。");}
     }
     private void sample(){
-        if(!visible||closed||remote==null||inFlight)return;
-        long token=generation,id=++request;
-        boolean details=detailsOpen&&temperaturePending&&allowed;
+        if(!visible||!pageShown||closed||!activity.hasWindowFocus()||remote==null||inFlight)return;
+        if(readAccess()==MonitorAccess.OFF){fail("");return;}
+        long token=generation,id=++request,temperatureRequest=detailsEpoch;
+        boolean details=detailsOpen&&temperaturePending&&access==MonitorAccess.GRANTED;
         if(details)temperaturePending=false;
         long deadline=details?DETAIL_TIMEOUT_MS:SAMPLE_TIMEOUT_MS;
         inFlight=true;
         handler.postDelayed(sampleDeadline,deadline);
         try{
             remote.readSample(details,new ITelemetrySample.Stub(){
-                @Override public void onSample(Bundle b){handler.post(()->accept(token,id,b,details,deadline));}
+                @Override public void onSample(Bundle b){handler.post(()->accept(token,id,b,details,deadline,temperatureRequest));}
             });
         }catch(android.os.RemoteException|RuntimeException e){fail("读取失败，请检查 Root 授权。");}
     }
-    private void accept(long token,long id,Bundle b,boolean details,long deadline){
-        if(!visible||closed||!inFlight||generation!=token||request!=id)return;
+    private void accept(long token,long id,Bundle b,boolean details,long deadline,long temperatureRequest){
+        if(!visible||!pageShown||closed||!inFlight||generation!=token||request!=id)return;
+        if(readAccess()==MonitorAccess.OFF){fail("");return;}
         inFlight=false;
         handler.removeCallbacks(sampleDeadline);
         long at=b==null?-1:b.getLong("readAt",-1);
@@ -186,18 +237,24 @@ final class DeviceMonitor implements AutoCloseable {
             return;
         }
         if(connecting){
-            remember(true);
+            if(!saveAccess(MonitorAccess.GRANTED)){
+                fail("未保存授权状态；可在首页重试。");
+                return;
+            }
             connecting=false;
             handler.removeCallbacks(connectDeadline);
         }
-        card.reading(b,allowed,false,"");
-        if(details&&detailsOpen)card.temperatures(b,false);
+        notice="";
+        show(b);
+        if(details&&detailsOpen&&temperatureRequest==detailsEpoch)card.temperatures(b,false);
         handler.postDelayed(next,Math.max(0,INTERVAL_MS-age));
     }
     private void fail(String reason){
         disconnect();
-        remember(false);
-        card.reading(null,false,false,reason);
+        if(readAccess()!=MonitorAccess.OFF)saveAccess(MonitorAccess.RETRY);
+        else access=MonitorAccess.OFF;
+        notice=reason;
+        show(null);
         card.temperatures(null,false);
     }
     private void disconnect(){

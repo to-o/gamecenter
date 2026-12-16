@@ -12,6 +12,7 @@ import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import gamecenter.core.MonitorAccess;
 import java.util.Locale;
 import java.util.function.Consumer;
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
@@ -26,6 +27,8 @@ final class DeviceStatusCard extends LinearLayout {
     private String charge="充电状态待检测", heat="温控待检测";
     private boolean expanded;
     private Consumer<Boolean> detailsAction;
+    private Runnable navigate;
+    private Consumer<Boolean> shownAction;
 
     DeviceStatusCard(Context c){
         super(c);
@@ -47,12 +50,17 @@ final class DeviceStatusCard extends LinearLayout {
         LayoutParams p=new LayoutParams(WRAP_CONTENT,WRAP_CONTENT);
         p.leftMargin=dp(6);
         row.addView(details,p);
-        details.setOnClickListener(v->{
-            expanded=!expanded; expand();
-            if(detailsAction!=null)detailsAction.accept(expanded);
-        });
+        details.setOnClickListener(v->{if(navigate!=null)navigate.run();});
+        LinearLayout monitorRow=new LinearLayout(c);
+        monitorRow.setGravity(Gravity.CENTER_VERTICAL);
+        add(this,monitorRow,1);
         overview=label("",13,CYAN,true);
-        add(this,overview,3);
+        monitorRow.addView(overview,new LayoutParams(0,WRAP_CONTENT,1));
+        permission=button("连接监测");
+        LayoutParams action=new LayoutParams(WRAP_CONTENT,WRAP_CONTENT);
+        action.leftMargin=dp(6);
+        monitorRow.addView(permission,action);
+
         pane=new LinearLayout(c);
         pane.setOrientation(VERTICAL);
         add(this,pane,7);
@@ -64,16 +72,21 @@ final class DeviceStatusCard extends LinearLayout {
         source=label("",12,MUTED,false);
         source.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         add(pane,source,3);
-        permission=button("开启详细监测");
-        add(pane,permission,5);
         expand();
     }
     private void expand(){
         pane.setVisibility(expanded?VISIBLE:GONE);
-        set(details,expanded?"收起详情":"监测详情");
-        details.setStateDescription(expanded?"已展开":"已折叠");
+        set(details,expanded?"返回首页":"监测详情");
     }
     void setDetailsAction(Consumer<Boolean> action){detailsAction=action;}
+    void setNavigate(Runnable action){navigate=action;}
+    void setShownAction(Consumer<Boolean> action){shownAction=action;}
+    void shown(boolean value){if(shownAction!=null)shownAction.accept(value);}
+    void pageExpanded(boolean active){
+        if(expanded==active)return;
+        expanded=active;expand();
+        if(detailsAction!=null)detailsAction.accept(active);
+    }
     void setMonitorAction(Runnable action){permission.setOnClickListener(v->action.run());}
     void battery(int percent,int tenths,int status,int plugged){
         set(battery,"电池 "+percent(percent)+" · "+(tenths==Integer.MIN_VALUE?"温度待检测":celsius(tenths/10.0)));
@@ -100,17 +113,30 @@ final class DeviceStatusCard extends LinearLayout {
         note.setTextColor(status>=PowerManager.THERMAL_STATUS_SEVERE?WARN:MUTED);
         set(note,charge+" · "+heat);
     }
-    void reading(Bundle b,boolean allowed,boolean waiting,String reason){
+    void reading(Bundle b,MonitorAccess access,boolean waiting,String reason){
         int cpu=b==null?-1:b.getInt("cpu",-1),gpu=b==null?-1:b.getInt("gpu",-1);
         long current=b==null?-1:b.getLong("clockHz",-1),cap=b==null?-1:b.getLong("ceilingHz",-1);
-        set(overview,allowed?"CPU "+percent(cpu)+" · GPU "+percent(gpu)+(current>0?" · "+mhz(current):""):"");
-        overview.setVisibility(allowed?VISIBLE:GONE);
+        boolean allowed=access==MonitorAccess.GRANTED;
+        String cpuWord=cpu<0&&b!=null&&b.getBoolean("cpuSource")?"采样中":percent(cpu);
+        String state=waiting?"监测连接中":switch(access){
+            case FRESH -> "连接后显示 CPU / GPU";
+            case RETRY -> "监测未连接";
+            case OFF -> "详细监测已关闭";
+            case GRANTED -> "CPU "+cpuWord+" · GPU "+percent(gpu)+(current>0?" · "+mhz(current):"");
+        };
+        set(overview,state);
+        if(!reason.isEmpty()){
+            overview.setContentDescription(state+"。"+reason);
+        }else overview.setContentDescription(null);
         set(advanced,"GPU 当前频率："+mhz(current)+"\nGPU 驱动频率上限："+mhz(cap));
-        String state=waiting?"等待只读权限，不启动电视模式。":allowed?
-            "仅本页面前台约每 2 秒刷新。— 表示暂无可用读数。":
-            "详细负载未授权。授权后自动读取，不启动电视模式。";
-        set(source,reason.isEmpty()?state:reason+"\n"+state);
-        set(permission,waiting?"取消授权请求":allowed?"停用详细监测":"开启详细监测");
+        String help=waiting?"如出现 Magisk 窗口，请确认是否允许；不会启动电视模式。":allowed?
+            "仅在页面前台约每 2 秒读取。— 表示暂无读数。":
+            "详细负载独立授权，不启动电视模式。";
+        set(source,reason.isEmpty()?help:reason+"\n"+help);
+        set(permission,waiting?"取消":allowed?"停用":access==MonitorAccess.RETRY?"重新连接":
+            access==MonitorAccess.OFF?"启用监测":"连接监测");
+        permission.setContentDescription(waiting?"取消监测连接":allowed?"停用详细监测":
+            access==MonitorAccess.RETRY?"重新连接监测":"启用详细监测");
     }
     void temperatures(Bundle b,boolean awaiting){
         sensor.setVisibility(b!=null||awaiting?VISIBLE:GONE);

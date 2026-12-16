@@ -262,6 +262,18 @@ public final class CoreTests {
         check(Float.isNaN(TelemetryNumbers.sensors(headerHal+skinHal+skinHal+footerHal).skin()),"duplicated sensor unavailable");
         check(Float.isNaN(TelemetryNumbers.sensors(headerHal+apHal.replace("mType=0","mType=3")+footerHal).ap()),"no guessed vendor sensors");
         check(Float.isNaN(TelemetryNumbers.sensors(headerHal+apHal+footerHal+"DUMP TIMEOUT").ap()),"timeout output unavailable");
+        check(MonitorAccess.restore(null,null)==MonitorAccess.FRESH&&MonitorAccess.FRESH.automatic(),
+              "fresh install may request telemetry once");
+        check(MonitorAccess.restore(null,true)==MonitorAccess.GRANTED&&MonitorAccess.GRANTED.automatic(),
+              "existing opt-in can connect on open");
+        check(MonitorAccess.restore(null,false)==MonitorAccess.OFF&&!MonitorAccess.OFF.automatic(),
+              "recorded disabled never prompts automatically");
+        check(MonitorAccess.restore("RETRY",true)==MonitorAccess.RETRY&&!MonitorAccess.RETRY.automatic(),
+              "durable pending/denied latch overrides old allowed state");
+        check(MonitorAccess.restore("OFF",true)==MonitorAccess.OFF&&MonitorAccess.restore("GRANTED",false)==MonitorAccess.GRANTED,
+              "new explicit selection overrides legacy");
+        check(MonitorAccess.restore("unexpected",true)==MonitorAccess.RETRY&&MonitorAccess.restore("FRESH",false)==MonitorAccess.RETRY,
+              "invalid old/stored state cannot re-arm a prompt");
         System.out.println("TOTAL PASS: "+passed);
     }
 }
