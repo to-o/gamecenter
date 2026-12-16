@@ -1,27 +1,31 @@
-# GameCenter
+# GameCenter · 单电视版
 
-面向 Root Android 设备的独立 HDMI 游戏主机管理系统，优先支持 Galaxy Z Flip5 / One UI 8 的折叠外屏。
+为已 Root 的 Galaxy Z Flip5 设计：从手机小外屏管理一台实体 HDMI 电视，游戏库使用 Peanuts Native，输入交由 Android 和游戏处理。
 
-## 当前架构（0.5.5 Manual First）
+## 使用
 
-- 打开 App 不启动核心；用户点击启动或明确重启才连接/启动单一 Root daemon。退出管理界面后已启动的核心继续处理 HDMI 与手柄事件，主动停止或异常退出不自动拉起。
-- 取消全部 GameCenter 开机启动入口、Magisk ZIP、自启开关；仅交付同签名 APK。手机原有 Magisk Root 环境保留。
-- 原生小外屏 UI + libsu/AIDL + 串行核心状态机；Jarn 为 HDMI 游戏前端。运行不依赖 ADB、Python、Termux。
-- 手动启动后启用正常业务：Jarn 恢复、外接手柄绑定、UHD 逻辑分辨率策略、显式焦点修复及受限 Home 补偿。取消高级授权和试验构建；每项操作仍独立核对身份、冲突及运行状态，实体手柄仍待验收。
+1. 升级前先在旧版停止核心；有显示恢复记录时接回原电视并退出游戏。请保留独立的手机恢复通道。
+2. 在手机小外屏打开 GameCenter，按「启动」并授权。只打开页面或桌面小组件不会启动核心。退出页面不停止已启动的服务；重启手机后需再次手动启动。
+3. 接入电视。确认上方显示**实际物理输出**，而非首选模式或逻辑尺寸。已是 1080p60/59.94 时不写设置。仅在空闲的 2560×1440 或 3840×2160 电视明确支持 1080p60 时尝试一次，有限次回读。已验证固件和 Sony EDID 才使用厂商热插拔参数，可能需重连；其余使用按显示器设置的 Android 首选模式。失败时显示实际模式，不覆盖手机屏幕。
+4. 电视空闲后点「在电视打开花生」。只向主用户的正式版花生游戏库发送一次指定电视的全屏启动请求，不直接启动游戏。前台确认不等于游戏画面无黑边。电视占用、花生已有任务、游戏进程未退出或无法确认安全时不强制迁移或重开。
+5. 「停止并恢复输出」仅恢复已登记且仍匹配的显示设置。若电视断开、处于游戏中或清理未确认，接回原电视并退出游戏后重试。请不要与其他改分辨率工具同时使用。
 
-[架构设计](docs/architecture.md) · [手动生命周期](docs/boot-start.md) · [项目约定](AGENTS.md) · [真机记录](docs/tests/) · [历史研究](https://github.com/to-o/android-external-game-launcher-research)
+## 运行边界
 
-- 三页小外屏：首页、遥控、管理；固定 IPC execute/getStatus；遥控仅针对新鲜确认的 HDMI Deck 或明确已知游戏返回。统一手柄枚举，稳定路由可跳过冗余只读检查。
-- CI 统一为 ci.yml 与 release.yml；硬件验收见 docs/tests/。
+- 单页原生界面 → 受限 AIDL → 单个 libsu Root 服务 → 串行状态机。核对调用 UID、协议、版本、提交和当前显示会话；旧核心只能读取状态和显式停止。无开机自启、常驻轮询、自动拉起、独立后台脚本。
+- 仅观察显示和前台任务事件。不接管手柄，不模拟按键，不抢焦点，不接管 Home，不管理第二个游戏界面。旧版同次开机的输入记录仅提示，不据此改写系统映射。
+- 保留旧版首选模式及逻辑覆盖恢复记录和厂商属性恢复记录；不再创建逻辑尺寸覆盖。无法证明目标身份时不执行显示恢复。历史设计及实测仅适用于对应版本。
 
-- HDMI 恢复优先复用或迁移内屏/外屏残留的独立 Jarn 任务，逐次验证目标，不重复启动已有 singleTask；逻辑尺寸使用 WindowManager 读回，Deck 恢复后执行 1080p 策略。逻辑尺寸与物理输出分别验证。
+## 本地验证
 
-- HDMI 优先请求实际支持的 1920×1080 60/59.94Hz 物理首选模式，确认实际模式后再恢复 Jarn；一次请求、有限读回，未生效则回退原有逻辑尺寸策略。仅指定物理 HDMI，系统按显示器持久化首选模式；不改全局模式、内屏或小外屏。
+使用 JDK 21、Gradle 8.13、Android SDK 36 和 Build Tools 35.0.0：
 
-- 0.5.4：已验证的 Galaxy Z Flip5 固件使用高通外接屏热插拔属性预配置 1080p60；属性随手动服务生命周期管理，不引入额外进程。其他固件保留原策略。详见 docs/tests/hdmi-vendor-054.md。
+~~~sh
+mkdir -p build/core-test
+javac --release 17 -Xlint:all -Werror -d build/core-test $(find core/src/main/java core/src/test/java -name '*.java')
+java -cp build/core-test gamecenter.core.CoreTests
+python3 tests/check-manual-lifecycle.py
+gradle --no-daemon :app:assembleRelease
+~~~
 
-- 0.5.5：移除管理界面强制常亮和 3 秒缓存轮询；仅在状态事件或页面恢复时读取缓存，显式刷新仍执行真实观测。过滤无实际几何/模式/电源变化的显示回调、非手柄输入回调；无 HDMI 且无遗留路由时仅枚举手柄。游戏中保留真实热插拔、Home 和有限重试。详见 docs/tests/low-power-055.md。
-
-- 0.5.6：增加实际 Root 核心构建身份握手；旧核心仅允许状态查询和显式停止/重启；IPC 区分排队取消与执行未确认；复用已有事件源监听任务切换，不增加轮询或进程。
-
-- 0.5.7：读取物理模式清单、DRM Connector 及 EDID 指纹；已验证 EDID 才允许新写入厂商 Selector，未知配置使用 Android 标准模式接口。新增持久化显示资源日志（首选模式、逻辑覆盖），显式停止时仅对同一可信物理显示器且安全前台做比对恢复；未完成恢复保留待清理状态。任意 EDID 的动态 Qualcomm flags/selector 获取、多分辨率选择和全资源单文件迁移尚未实现。
+单元测试验证策略与模拟平台，不替代实机 HDMI、物理手柄、屏幕比例和停止恢复验收。参见[历史记录](docs/tests/)和[签名说明](docs/signing.md)。

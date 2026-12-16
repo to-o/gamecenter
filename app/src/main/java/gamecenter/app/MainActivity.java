@@ -1,16 +1,12 @@
 package gamecenter.app;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.os.Bundle;
 import android.os.IBinder;
-import android.view.View;
 import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import com.topjohnwu.superuser.ipc.RootService;
 import java.util.concurrent.ExecutorService;
@@ -29,12 +25,12 @@ public final class MainActivity extends Activity {
     private long generation;
     private TextView output;
     private ControlCenterView dashboard;
-    private Button connect, refresh, stop, repair, restart, recover;
-    private enum Request { START, STATUS, CACHED, REPAIR, REPAIR_ENV, RECOVER_INPUT, REMOTE }
+    private Button connect, refresh, stop, library, restart;
+    private enum Request { START, STATUS, CACHED, OPEN_LIBRARY }
     private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean visible, cacheInFlight;
     private Bundle lastSnapshot;
-    private boolean statusDirty,compatible;
+    private boolean statusDirty,compatible,awaitingLibrary;
     private final Runnable refreshEvent=()->{
         if(!visible||destroyed||remote==null||!compatible)return;
         if(busy||restartPending||cacheInFlight){statusDirty=true;return;}
@@ -118,11 +114,9 @@ public final class MainActivity extends Activity {
         dashboard = new ControlCenterView(this);
         connect = dashboard.action("start", "启动", v -> connect());
         refresh = dashboard.action("refresh", "刷新设备状态", v -> query(Request.STATUS));
-        repair = dashboard.action("repair", "一键修复外屏与手柄", v -> repairAfterHandoff());
+        library = dashboard.action("library", "在电视打开花生", v -> query(Request.OPEN_LIBRARY));
         restart = dashboard.action("restart", "重启", v -> stopForRestart(true));
-        stop = dashboard.action("stop", "停止", v -> stop());
-        recover = dashboard.action("recover", "恢复遗留手柄绑定", v -> recoverInput());
-        dashboard.remoteActions(this::sendRemote);
+        stop = dashboard.action("stop", "停止并恢复输出", v -> stop());
         output = dashboard.message();
         output.setText("请手动启动或连接核心服务；打开 App 不会启动服务。");
         setContentView(dashboard);
@@ -139,21 +133,14 @@ public final class MainActivity extends Activity {
     private void renderButtons() {
         connect.setEnabled(!requested && !busy && !restartPending);
         refresh.setEnabled(remote != null && !busy && !restartPending);
-        repair.setEnabled(remote != null && compatible && !busy && !restartPending);
-        recover.setEnabled(remote != null && compatible && !busy && !restartPending);
+        library.setEnabled(remote!=null && compatible && !busy && !restartPending && lastSnapshot!=null
+            && lastSnapshot.getBoolean("hdmiKnown",false) && lastSnapshot.containsKey("physicalHdmi")
+            && "EMPTY".equals(lastSnapshot.getString("frontend"))
+            && "READY".equals(lastSnapshot.getString("state")));
         restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0);
-        RunIntentStore.Value policy = new RunIntentStore(this).read();
         stop.setEnabled(!busy && !restartPending);
-        dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), policy.run(),confirmedStopped);
-        if(remote==null)lastSnapshot=null;
-    }
-    private void recoverInput() {
-        if(remote==null||busy||restartPending)return;
-        new AlertDialog.Builder(this).setTitle("人工恢复遗留绑定")
-            .setMessage("先停止其他自动绑定组件并确认独立恢复通道可用。本操作停止核心调度，逐次处理一条遗留记录；若系统关联与历史意图完全一致，可能移除该关联。Android 无法证明归属。其他不同关联不会被删除。")
-            .setNegativeButton("取消",null).setPositiveButton("确认恢复",(d,w)->{
-                if(persist(false))query(Request.RECOVER_INPUT);
-            }).show();
+        dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), confirmedStopped);
+        if(remote==null){lastSnapshot=null;awaitingLibrary=false;}
     }
     private boolean persist(boolean run) {
         try { new RunIntentStore(this).write(new RunIntentStore.Value(run)); return true; }
@@ -196,45 +183,7 @@ public final class MainActivity extends Activity {
             }
         }, 15000);
     }
-    /** Explicit user action: remove our own management task from foreground before repair.
-     * The core still revalidates the target and protects any unrelated foreground app.
-     * No periodic checks, no global focus override, and no action after destruction.
-     */
-    private void repairAfterHandoff() {
-        if(remote==null||busy||restartPending)return;
-        // Only hand off our Activity if a confirmed HDMI observation identifies
-        // this Activity's own display as the HDMI target. Never hide the cover UI.
-        int own=getDisplay()==null?-1:getDisplay().getDisplayId();
-        Bundle s=lastSnapshot;
-        boolean onHdmi=false;
-        if(s!=null&&s.getBoolean("hdmiKnown",false)&&own>=0){
-            String hd=s.getString("hdmi","");
-            try{onHdmi=!hd.isEmpty()&&Integer.parseInt(hd.split(" / ",2)[0])==own;}
-            catch(RuntimeException ignored){}
-        }
-        if(!onHdmi){
-            output.setText("正在重新检查 HDMI 与手柄；保留本机管理界面。");
-            query(Request.REPAIR_ENV);
-            return;
-        }
-        long attempt=generation;
-        busy=true;renderButtons();
-        output.setText("退出管理界面后重新检查外屏；其他应用不会被强制退出。");
-        // When this is the only external task, One UI may keep it foreground.
-        // Core permits launcher recovery only for a freshly verified sole management task.
-        moveTaskToBack(true);
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(()->{
-            if(destroyed||attempt!=generation||remote==null)return;
-            busy=false;
-            query(Request.REPAIR);
-        },500);
-    }
-    private void sendRemote(gamecenter.core.CoreService.RemoteKey key){
-        if(lastSnapshot==null||!compatible||!visible||busy||restartPending)return;
-        query(Request.REMOTE,key);
-    }
-    private void query(Request request){query(request,null);}
-    private void query(Request request,gamecenter.core.CoreService.RemoteKey key) {
+    private void query(Request request) {
         IRootControl service = remote;
         long targetGeneration=lastSnapshot==null?-1:lastSnapshot.getLong("generation",-1);
         boolean passive=request==Request.CACHED;
@@ -250,7 +199,7 @@ public final class MainActivity extends Activity {
                 Bundle b = switch(request) {
                     case STATUS -> service.getStatus(compatible);
                     case CACHED -> service.getStatus(false);
-                    case REMOTE -> service.execute("REMOTE_"+key.name(),targetGeneration);
+                    case OPEN_LIBRARY -> service.execute("OPEN_LIBRARY",targetGeneration);
                     default -> service.execute(request.name(),-1);
                 };
                 if (b == null || b.containsKey("error")) {
@@ -259,7 +208,9 @@ public final class MainActivity extends Activity {
                 } else {
                     observed=b;
                     observedPid=b.getInt("pid",-1);
-                    result=request==Request.REMOTE?"按键已提交":"状态已读取 · " + b.getString("state","UNKNOWN");
+                    result = request == Request.OPEN_LIBRARY
+                        ? ("CONFIGURING".equals(b.getString("state")) ? "已请求启动，等待电视前台确认。" : "未确认启动，请检查外屏占用或已有花生任务。")
+                        : "状态已读取 · " + b.getString("state","UNKNOWN");
                 }
             } catch (Exception e) { result = "IPC 失败：" + e.getClass().getSimpleName(); }
             String message = result;
@@ -272,18 +223,29 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 if(!passive)busy = false;
-                if(snapshot!=null||request!=Request.REMOTE){
+                if(snapshot!=null){
                     if(pid>0)lastPid=pid;
-                    lastSnapshot=snapshot==null?lastSnapshot:new Bundle(snapshot);
+                    lastSnapshot=new Bundle(snapshot);
                     if(lastSnapshot!=null)lastSnapshot.putBoolean("versionMismatch",!compatible);
                     dashboard.snapshot(lastSnapshot);
+                }
+                if(request==Request.OPEN_LIBRARY){
+                    awaitingLibrary=snapshot!=null && "CONFIGURING".equals(snapshot.getString("state"));
+                } else if(awaitingLibrary && snapshot!=null &&
+                        !"CONFIGURING".equals(snapshot.getString("state")) && !"RECOVERING".equals(snapshot.getString("state"))) {
+                    awaitingLibrary=false;
+                    output.setText(switch(snapshot.getString("frontend","")){
+                        case "LIBRARY" -> "已在电视前台检测到花生游戏库。";
+                        case "GAME" -> "游戏在前台，不干预。";
+                        default -> "未确认游戏库已打开。请检查电视和手机上的花生任务。";
+                    });
                 }
                 if(restartingPid>0 && pid>0) {
                     output.setText((pid!=restartingPid?"已确认新 Root 进程":"进程 PID 未变化，重启未确认")+" · "+message);
                     restartingPid=-1;
                 } else if(!compatible)output.setText("核心版本不一致；请重启或停止。");
                 else if(!passive||snapshot==null)output.setText(message);
-                if(!passive&&visible&&(request!=Request.REMOTE||snapshot==null))android.widget.Toast.makeText(this,output.getText(),android.widget.Toast.LENGTH_SHORT).show();
+                if(!passive&&visible)android.widget.Toast.makeText(this,output.getText(),android.widget.Toast.LENGTH_SHORT).show();
                 renderButtons();
                 if(statusDirty)requestCached();
             });

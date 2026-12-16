@@ -12,7 +12,6 @@ import java.util.concurrent.TimeUnit;
 
 /** Fixed operations only, always scoped to a freshly observed physical HDMI. */
 final class ExternalDisplayActions {
-    private static final String STAGE="jr.brian.home/jr.brian.jarnfe.shell.JarnStageActivity";
     private ExternalDisplayActions() {}
     static float preferredRate(Display d){
         float best=0;
@@ -57,106 +56,49 @@ final class ExternalDisplayActions {
         Display fresh=manager.getDisplay(target.id());
         if(fresh==null||!fresh.isValid()||Float.compare(rate,preferredRate(fresh))!=0)
             throw new IllegalStateException("supported mode changed");
+        if (!unchangedMode(manager, expected)) return;
         journal.apply(target,DisplayResourceJournal.Kind.PREFERRED,value.equals("null")?null:value,
             "1920 1080 "+Float.toString(rate),()->requireSafe(target,expected.frontend()));
     }
-    static void perform(CorePolicy.Action action,CorePolicy.Snapshot expected) throws Exception {
-        perform(action,expected,null);
-    }
     static void requireSafe(SystemObservation.Hdmi target,CorePolicy.Frontend front) throws Exception {
         var identity=new SystemObservation.Displays(true,target);
-        if(Process.myUid()!=0||!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
+        if(Process.myUid()!=0||!gameProcessAbsent()||!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
             ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),front))
             throw new IllegalStateException("display or protected task changed");
     }
-    static void perform(CorePolicy.Action action,CorePolicy.Snapshot expected,DisplayResourceJournal journal) throws Exception {
-        if(Process.myUid()!=0||expected.hdmi()==null||!expected.unlocked())
-            throw new SecurityException("root and unlocked HDMI required");
-        int id=expected.hdmi().id();
-        var target=new SystemObservation.Hdmi(id,expected.hdmi().uniqueId());
-        var before=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
-        if(!before.known()||!target.equals(before.target()))throw new IllegalStateException("display changed");
-        var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),id);
-        if(front!=expected.frontend())throw new IllegalStateException("foreground changed");
-        if(!before.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY))))
-            throw new IllegalStateException("display changed");
-        String d=Integer.toString(id);
-        switch(action) {
-            case APPLY_DISPLAY -> {
-                if(expected.hdmi().displayReady()
-                    ||front!=CorePolicy.Frontend.DECK)throw new IllegalStateException("display policy precondition");
-                if(journal==null)throw new IllegalStateException("display resource journal required");
-                String prior=DisplayResourceJournal.readValue(DisplayResourceJournal.Kind.LOGICAL,target.id());
-                journal.apply(target,DisplayResourceJournal.Kind.LOGICAL,prior,"1920x1080",()->requireSafe(target,front));
-            }
-            case RESTORE_LAUNCHER -> {
-                var plan=SystemObservation.launcherPlan(SystemProbe.read(SystemProbe.Query.ACTIVITY),id,front);
-                if(plan.op()==SystemObservation.LauncherOp.BLOCKED)
-                    throw new IllegalStateException("Jarn tasks uncertain or protected");
-                // Fresh target and task identity before every individual operation. A new
-                // HDMI session may have inherited singleTask activities on an internal display.
-                if(!before.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
-                    ||!plan.equals(SystemObservation.launcherPlan(SystemProbe.read(SystemProbe.Query.ACTIVITY),id,front)))
-                    throw new IllegalStateException("Jarn task or display changed");
-                switch(plan.op()){
-                    case MOVE_STAGE, MOVE_DECK -> run("/system/bin/am","display","move-stack",
-                        Integer.toString(plan.task()),d);
-                    case START_STAGE -> run("/system/bin/am","start","-W","--display",d,"--windowingMode","1","-n",STAGE);
-                    case SWITCH_DECK -> run("/system/bin/input","-d",d,"keyevent","99");
-                    default -> throw new IllegalStateException("foreground protected");
-                }
-            }
-            case RESTORE_FOCUS -> {
-                if(front!=CorePolicy.Frontend.DECK)
-                    throw new IllegalStateException("focus repair limited to known Jarn foreground");
-                // Explicit repair of the existing Jarn task only. No simulated touch or
-                // arbitrary task IDs. The platform's permission checks remain in effect.
-                String dump=SystemProbe.read(SystemProbe.Query.ACTIVITY);
-                Integer task=SystemObservation.deckTask(dump,id);
-                if(task==null)throw new IllegalStateException("Jarn task not confirmed");
-                if(!before.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
-                    ||!task.equals(SystemObservation.deckTask(SystemProbe.read(SystemProbe.Query.ACTIVITY),id)))
-                    throw new IllegalStateException("focus target changed");
-                Class<?> manager=Class.forName("android.app.ActivityTaskManager");
-                Object service=manager.getMethod("getService").invoke(null);
-                Class.forName("android.app.IActivityTaskManager")
-                    .getMethod("setFocusedTask",int.class).invoke(service,task);
-            }
-            default -> throw new IllegalArgumentException("unsupported action");
-        }
+    static boolean unchangedMode(DisplayManager displays, CorePolicy.Snapshot expected) {
+        Display d = displays.getDisplay(expected.hdmi().id());
+        if (d == null || !d.isValid()) return false;
+        Display.Mode mode = d.getMode();
+        return mode.getPhysicalWidth() == expected.hdmi().physicalWidth()
+            && mode.getPhysicalHeight() == expected.hdmi().physicalHeight()
+            && CorePolicy.near60(preferredRate(d));
     }
-    static void remote(gamecenter.core.CoreService.RemoteKey key,CorePolicy.Snapshot expected) throws Exception {
-        if(Process.myUid()!=0||!expected.unlocked()||expected.hdmi()==null||!key.permits(expected.frontend()))
-            throw new SecurityException("verified remote target required");
-        if(key==gamecenter.core.CoreService.RemoteKey.HOME){
-            if(expected.frontend()==CorePolicy.Frontend.GAME){returnHome(expected.hdmi().id(),expected);return;}
-            if(expected.frontend()==CorePolicy.Frontend.DECK)return;
-            perform(CorePolicy.Action.RESTORE_LAUNCHER,expected);return;
-        }
-        if(key==gamecenter.core.CoreService.RemoteKey.FOCUS){perform(CorePolicy.Action.RESTORE_FOCUS,expected);return;}
-        int id=expected.hdmi().id();
-        var target=new SystemObservation.Hdmi(id,expected.hdmi().uniqueId());
-        var before=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
-        Integer task=SystemObservation.deckTask(SystemProbe.read(SystemProbe.Query.ACTIVITY),id);
-        if(!before.known()||!target.equals(before.target())||task==null
-            ||!before.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
-            ||!task.equals(SystemObservation.deckTask(SystemProbe.read(SystemProbe.Query.ACTIVITY),id)))
-            throw new IllegalStateException("remote deck changed");
-        run("/system/bin/input","-d",Integer.toString(id),"keyevent",Integer.toString(key.code));
+
+    private static boolean gameProcessAbsent() throws Exception {
+        java.lang.Process p = new ProcessBuilder("/system/bin/timeout", "2", "/system/bin/pidof",
+            SystemObservation.PACKAGE + ":game").redirectErrorStream(true).start();
+        try (InputStream in = p.getInputStream()) {
+            return p.waitFor(3, TimeUnit.SECONDS) && p.exitValue() == 1 && in.read() == -1;
+        } finally { p.destroyForcibly(); }
     }
-    static void returnHome(int displayId,CorePolicy.Snapshot expected) throws Exception {
-        if(Process.myUid()!=0||!expected.unlocked()||expected.hdmi()==null
-            ||expected.hdmi().id()!=displayId||expected.frontend()!=CorePolicy.Frontend.GAME)
-            throw new SecurityException("known game HDMI required");
-        var target=new SystemObservation.Hdmi(displayId,expected.hdmi().uniqueId());
-        var d=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
-        String game=SystemObservation.gameTask(SystemProbe.read(SystemProbe.Query.ACTIVITY),displayId);
-        if(!d.known()||!target.equals(d.target())||game==null)
-            throw new IllegalStateException("game session changed");
-        if(!d.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
-            ||!game.equals(SystemObservation.gameTask(SystemProbe.read(SystemProbe.Query.ACTIVITY),displayId)))
-            throw new IllegalStateException("HDMI changed");
-        run("/system/bin/am","start","-W","--display",Integer.toString(displayId),"--windowingMode","1","-n",STAGE);
+
+    /** The exported library is the only launch target. No key injection or task moves. */
+    static void openLibrary(CorePolicy.Snapshot expected, java.util.function.BooleanSupplier running) throws Exception {
+        if (Process.myUid() != 0 || !expected.available() || expected.frontend() != CorePolicy.Frontend.EMPTY)
+            throw new SecurityException("empty, unlocked TV required");
+        int id = expected.hdmi().id();
+        var target = new SystemObservation.Hdmi(id, expected.hdmi().uniqueId());
+        var identity = new SystemObservation.Displays(true, target);
+        for (int i = 0; i < 2; i++) {
+            if (!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
+                    || !SystemObservation.mayOpenLibrary(SystemProbe.read(SystemProbe.Query.ACTIVITY), id)
+                    || !gameProcessAbsent() || !running.getAsBoolean())
+                throw new IllegalStateException("TV changed, existing task or game protected");
+        }
+        run("/system/bin/am", "start", "-W", "--user", "0", "--display", Integer.toString(id),
+            "--windowingMode", "1", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+            "-n", SystemObservation.LIBRARY);
     }
     static String run(String... args) throws Exception {
         String[] command=new String[args.length+2];

@@ -6,9 +6,12 @@ root = Path(__file__).resolve().parents[1]
 app = root / "app/src/main"
 manifest = ET.parse(app / "AndroidManifest.xml").getroot()
 ns = "{http://schemas.android.com/apk/res/android}"
+passed = 0
 def check(ok, label):
+    global passed
     if not ok:
         raise AssertionError(label)
+    passed += 1
     print("PASS", label)
 
 check(not (root / "magisk/service.sh").exists() and not (root / "magisk/module.prop").exists(), "no boot module source")
@@ -28,23 +31,25 @@ build = (root / "app/build.gradle").read_text()
 workflows = "\n".join(p.read_text() for p in (root / ".github/workflows").glob("*.yml"))
 check(not any(x in sources+core for x in ("AdvancedPolicy", "WritePolicy", "ActionAuthorization", "advanced-action-policy", "write-policy")), "no runtime mode gate")
 check("TRIAL_WRITES" not in sources+build+workflows and "gamecenterTrialWrites" not in build+workflows and "trial_writes" not in workflows, "one build variant")
-check("manual run and known HDMI required" in sources and "manual run required" in sources, "explicit manual run guard preserved")
-check("if(router==null||new RunIntentStore(context).read().run())" in sources and 'setPositiveButton("确认恢复"' in main, "legacy route recovery explicit and stopped")
+check("manual run and known HDMI required" in sources and "!running.getAsBoolean()" in sources, "explicit manual run guard preserved")
+check("LegacyRouteNotice" in sources and "input-route-journal.json" in sources and "bootId().equals(savedBoot)" in sources, "old boot-scoped route warning retained")
 check("if(stopOnly){stopOnly=false;stopForRestart(false);}else handshake();" in main and "else bindCore(true);" in main, "explicit offline stop binds cleanup only")
 check("if (stopping && !persist(false)) return;" in main and "if(!persist(true))" in main and "compatible=CoreIdentity.matches(result);" in main, "run intent granted only after identity handshake")
 check("requestTermination(service.asBinder(),restartAfter);" in main and "binder.linkToDeath(restartDeath,0)" in main and "已确认 Root 服务退出" in main, "stop and restart share process death confirmation")
 aidl=(app / "aidl/gamecenter/app/IRootControl.aidl").read_text()
 check(aidl.count("Bundle ")==2 and "execute(String operation, long expectedGeneration)" in aidl and "getStatus(boolean refresh)" in aidl and "setStatusListener(IStatusListener listener, boolean enabled)" in aidl, "fixed IPC operations plus authorized cache listener")
-check("REMOTE_"+"" in main and "service.execute(" in main and "RootService.bind(" in main, "remote uses existing explicit root binding")
+check('service.execute("OPEN_LIBRARY",targetGeneration)' in main and '"--windowingMode", "1"' in sources and "SystemObservation.LIBRARY" in sources, "explicit library uses existing authorized service")
+check(not any(x in sources+core for x in ("jr.brian", "Jarn", "InputRouter", "ControllerInventory", "REMOTE_", "AndroidInputBackend", "HomeEventPolicy", "keyevent", "InputDeviceListener", "addUniqueIdAssociation", "removeUniqueIdAssociation", "setFocusedTask", "move-task")), "no legacy input, Home or migration paths")
+check('case "OPEN_LIBRARY" ->' in sources and "gameProcessAbsent()" in sources and "mayOpenLibrary(" in sources, "existing task and game process guards")
 check(len(list((root / ".github/workflows").glob("*.yml")))==2, "two CI workflows")
 check("stop.setEnabled(!busy && !restartPending);" in main and "confirmedStopped=true;" in main, "stop retry remains available and exit confirmation is separate")
 check("FLAG_KEEP_SCREEN_ON" not in main and "refreshTick" not in main and "postDelayed(this,3000)" not in main, "no cover forced wake or status polling")
 check("case CACHED -> service.getStatus(false)" in main and "listen(remote,false)" in main and "requestCached()" in main, "event-only cached UI and pause unsubscribe")
 check("oneway interface IStatusListener" in (app / "aidl/gamecenter/app/IStatusListener.aidl").read_text(), "one-way cache invalidation")
-check("if(next==null||!next.equals(before))notifyChange();" in sources and "before.equals(next)" in sources, "unchanged callback filtering")
+check("if(next==null||!next.equals(before))notifyChange();" in sources, "unchanged callback filtering")
 check("getStatus(false)" in main and "CoreIdentity.matches(result)" in main and "未发送 START" in main, "legacy-compatible version gate")
 check("CANCELLED_BEFORE_START" in sources and "RUNNING_UNCONFIRMED" in sources and "cancelBeforeStart()" in core, "explicit task timeout states")
 check("wm_set_resumed_activity:I" in sources and "onForegroundChanged()" in core, "single event source foreground hints")
 check("DisplayResourceJournal" in sources and "readValue" in sources and "requireSafe" in sources, "display writes journaled with fresh guard")
 check("DrmInventory.connected()" in sources and "VALIDATED_EDID" in sources, "vendor profile requires verified EDID")
-print("TOTAL PASS: 29")
+print("TOTAL PASS:", passed)

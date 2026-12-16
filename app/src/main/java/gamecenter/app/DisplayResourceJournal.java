@@ -134,7 +134,7 @@ final class DisplayResourceJournal {
                 entries.remove(e.getKey());save(entries);continue;
             }
             var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id());
-            if(front!=CorePolicy.Frontend.EMPTY&&front!=CorePolicy.Frontend.STAGE&&front!=CorePolicy.Frontend.DECK)return false;
+            if(front!=CorePolicy.Frontend.EMPTY&&front!=CorePolicy.Frontend.LIBRARY)return false;
             ExternalDisplayActions.requireSafe(target,front);
             if(!same(row.kind(),actual,readValue(row.kind(),target.id())))return false;
             write(row.kind(),target.id(),row.previous());

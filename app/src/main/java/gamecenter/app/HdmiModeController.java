@@ -73,13 +73,12 @@ final class HdmiModeController {
         try{out.write(data);journal.finishWrite(out);}
         catch(Exception e){journal.failWrite(out);throw e;}
     }
-    boolean prepare(boolean connected) throws Exception {
+    boolean prepare() throws Exception {
         if(!supported())return false;
         Saved saved=load();
         String current=read();
         // Preserve an already configured external value, but never claim its ownership.
         // Without a connected EDID we cannot verify a new television's selector.
-        if(!connected)return false;
         var drm=DrmInventory.connected();
         if(drm==null||!VALIDATED_EDID.equals(drm.edidSha256())||!drm.resolutions().contains("1920x1080"))
             return false;

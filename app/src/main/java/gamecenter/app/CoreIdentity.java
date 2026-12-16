@@ -4,7 +4,7 @@ import android.os.Bundle;
 
 /** Loaded-code identity, not PackageManager's installed APK metadata. */
 final class CoreIdentity {
-    static final int PROTOCOL=2;
+    static final int PROTOCOL=3;
     static void put(Bundle b){
         b.putInt("protocolVersion",PROTOCOL);
         b.putInt("coreVersionCode",BuildConfig.VERSION_CODE);
