@@ -30,6 +30,7 @@ final class ControlCenterView extends LinearLayout {
     private final LinearLayout content, dashboard, controls, tv, primary, advanced, utility;
     private final TextView title, tagline, service, signal, tvNote, window, recovery, message, version;
     private final DockArtwork artwork;
+    private final DeviceStatusCard deviceStatus;
     private final Button expand;
     private Button start, open;
     private Bundle data;
@@ -65,6 +66,9 @@ final class ControlCenterView extends LinearLayout {
         content.addView(brand,new LayoutParams(MATCH,WRAP));
         tagline=label("电视游戏底座  /  HDMI",13,MUTED,false);
         content.addView(tagline,new LayoutParams(MATCH,WRAP));
+
+        deviceStatus=new DeviceStatusCard(a);
+        addWithGap(content,deviceStatus,8);
 
         dashboard=column();
         content.addView(dashboard,new LayoutParams(MATCH,WRAP));
@@ -136,6 +140,7 @@ final class ControlCenterView extends LinearLayout {
 
     void initialFocus(){ if(start!=null && start.isShown())start.requestFocus(); }
     TextView message(){ return message; }
+    DeviceStatusCard deviceStatus(){return deviceStatus;}
     void connection(boolean connected,boolean pending,boolean stopped){
         this.connected=connected;
         this.pending=pending;

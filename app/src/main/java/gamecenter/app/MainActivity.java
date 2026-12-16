@@ -26,6 +26,7 @@ public final class MainActivity extends Activity {
     private long generation;
     private TextView output;
     private ControlCenterView dashboard;
+    private DeviceMonitor monitor;
     private Button connect, refresh, stop, library, restart;
     private enum Request { START, STATUS, CACHED, OPEN_LIBRARY }
     private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -115,6 +116,7 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         getWindow().setDecorFitsSystemWindows(false);
         dashboard = new ControlCenterView(this);
+        monitor=new DeviceMonitor(this,dashboard.deviceStatus());
         connect = dashboard.action("start", "启动核心", v -> connect());
         refresh = dashboard.action("refresh", "刷新状态", v -> query(Request.STATUS));
         library = dashboard.action("library", "在电视打开花生", v -> query(Request.OPEN_LIBRARY));
@@ -387,14 +389,17 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();visible=true;
+        monitor.resume();
         if(remote!=null&&compatible)listen(remote,true);
     }
     @Override protected void onPause(){
+        monitor.pause();
         visible=false;statusDirty=false;uiHandler.removeCallbacks(refreshEvent);
         if(remote!=null)listen(remote,false);
         super.onPause();
     }
     @Override public void onDestroy() {
+        if(monitor!=null)monitor.close();
         destroyed = true;visible=false;uiHandler.removeCallbacksAndMessages(null);
         generation++;
         clearRestartWait();

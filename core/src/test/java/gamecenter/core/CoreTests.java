@@ -243,6 +243,25 @@ public final class CoreTests {
         check(ResourceValue.validSize("1920x1080")&&!ResourceValue.validSize("0x1080")&&!ResourceValue.validSize("1920x1080;id"),"strict logical size resource");
         check(ResourceValue.validMode("1920 1080 60.000004")&&!ResourceValue.validMode("1920 1080 NaN")&&!ResourceValue.validMode("1920 1080 60;id"),"strict physical mode resource");
         check(ResourceValue.sameMode("1920 1080 60","1920 1080 60.000004")&&!ResourceValue.sameMode("1920 1080 59.94","1920 1080 60")&&!ResourceValue.sameMode(null,"1920 1080 60"),"compare exact mode with float readback tolerance");
+        var cpuBefore=TelemetryNumbers.cpu("cpu 10 0 5 70 10 1 3 1 2 1");
+        var cpuAfter=TelemetryNumbers.cpu("cpu 25 0 12 90 10 2 5 2 5 2");
+        check(cpuBefore!=null&&cpuBefore.total()==100&&cpuBefore.busy()==20,"cpu does not double-count guest");
+        check(TelemetryNumbers.cpuPercent(cpuBefore,cpuAfter)==57,"cpu weighted delta treats iowait as idle");
+        check(TelemetryNumbers.cpuPercent(cpuBefore,cpuBefore)==-1&&TelemetryNumbers.cpuPercent(cpuAfter,cpuBefore)==-1,"no cpu delta or reset unavailable");
+        check(TelemetryNumbers.cpu("cpu0 5 0 0 85 0 0 0 0")==null&&TelemetryNumbers.cpu("cpu 9223372036854775807 2 0 7 0 0 0 0")==null,"reject non-total and overflow");
+        check(TelemetryNumbers.gpuPercent(" 10 50 ")==20&&TelemetryNumbers.gpuPercent("0 5")==0,"GPU represents one driver window");
+        check(TelemetryNumbers.gpuPercent("0 0")==-1&&TelemetryNumbers.gpuPercent("5 2")==-1&&TelemetryNumbers.gpuPercent("bad")==-1,"invalid GPU window unavailable");
+        check(TelemetryNumbers.percentage(" 10 % ")==10&&TelemetryNumbers.percentage("0")==0&&TelemetryNumbers.percentage("110%")==-1,"strict GPU percentage");
+        check(TelemetryNumbers.clockHz(" 719000000 ")==719000000L&&TelemetryNumbers.clockHz("719")==-1&&TelemetryNumbers.clockHz("0")==-1,"only valid Hz shown");
+        String headerHal="Current temperatures from HAL:\n", footerHal="Current cooling devices from HAL:\n";
+        String skinHal=" Temperature{mValue=35.5, mType=3, mName=SKIN, mStatus=0}\n";
+        String apHal=" Temperature{mValue=36.3, mType=0, mName=AP, mStatus=0}\n";
+        var temps=TelemetryNumbers.sensors("Cached temperatures:\n"+skinHal.replace("35.5","90")+headerHal+skinHal+apHal+footerHal);
+        check(temps.skin()==35.5f&&temps.ap()==36.3f,"thermal detail uses current exact typed HAL");
+        check(Float.isNaN(TelemetryNumbers.sensors(headerHal+skinHal+apHal).skin()),"truncated HAL unavailable");
+        check(Float.isNaN(TelemetryNumbers.sensors(headerHal+skinHal+skinHal+footerHal).skin()),"duplicated sensor unavailable");
+        check(Float.isNaN(TelemetryNumbers.sensors(headerHal+apHal.replace("mType=0","mType=3")+footerHal).ap()),"no guessed vendor sensors");
+        check(Float.isNaN(TelemetryNumbers.sensors(headerHal+apHal+footerHal+"DUMP TIMEOUT").ap()),"timeout output unavailable");
         System.out.println("TOTAL PASS: "+passed);
     }
 }

@@ -60,4 +60,22 @@ check("CANCELLED_BEFORE_START" in sources and "RUNNING_UNCONFIRMED" in sources a
 check("wm_set_resumed_activity:I" in sources and "onForegroundChanged()" in core, "single event source foreground hints")
 check("DisplayResourceJournal" in sources and "readValue" in sources and "requireSafe" in sources, "display writes journaled with fresh guard")
 check("DrmInventory.connected()" in sources and "VALIDATED_EDID" in sources, "vendor profile requires verified EDID")
+monitor = (app / "java/gamecenter/app/DeviceMonitor.java").read_text()
+reader = (app / "java/gamecenter/app/TelemetryRootService.java").read_text()
+monitorAidl = (app / "aidl/gamecenter/app/IDeviceTelemetry.aidl").read_text()
+check("monitor.resume();" in main and "monitor.pause();" in main and "monitor.close();" in main, "foreground page owns monitor lifecycle")
+check("ACTION_BATTERY_CHANGED" in monitor and "addThermalStatusListener" in monitor and "removeThermalStatusListener" in monitor, "basic metrics do not use root")
+check("new Intent(activity,TelemetryRootService.class)" in monitor and "CATEGORY_DAEMON_MODE" not in monitor
+      and "GameCenterRootService" not in monitor+reader and "RunIntentStore" not in monitor+reader,
+      "dedicated non-daemon capability, never HDMI")
+check("else if(allowed&&binding==null)bind();" in monitor and "if(connecting&&!hasSource)" in monitor
+      and monitor.count("remember(true)") == 1 and "if(!visible||closed||remote==null||inFlight)return;" in monitor,
+      "opt-in retained only after successful read in foreground")
+check('Binder.getCallingUid()!=allowedUid' in reader and monitorAidl.count("void ")==1
+      and 'void readSample(boolean onDemandTemperature, ITelemetrySample callback);' in monitorAidl
+      and 'if(onDemandTemperature)readTemperatures(result);' in reader,
+      "fixed uid-checked read-only sample plus on-demand sensors")
+check('token!=generation){unbind(this);return;}' in monitor and 'generation!=token||request!=id' in monitor
+      and "if(!connecting||inFlight)disconnect();" in monitor and "handler.removeCallbacks(next)" in monitor,
+      "late bind, timeout, stale sample retired")
 print("TOTAL PASS:", passed)
