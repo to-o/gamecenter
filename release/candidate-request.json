@@ -1,1 +1,1 @@
-{"version":"0.5.7-candidate","reason":"Revalidate attached EDID and expose cached status during long operations"}
+{"version":"0.5.8-candidate","reason":"Validate the single-TV Peanuts flow and remove legacy launcher and controller routing"}
