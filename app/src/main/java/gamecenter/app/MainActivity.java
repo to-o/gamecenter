@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
 import com.topjohnwu.superuser.ipc.RootService;
@@ -76,7 +77,7 @@ public final class MainActivity extends Activity {
             generation++;
             lastSnapshot=null;statusDirty=false;
             uiHandler.removeCallbacks(refreshEvent);
-            if(!restartPending) output.setText("Root 服务连接已断开；可手动重新连接。");
+            if(!restartPending) output.setText("核心连接中断，未确认已停止。点「启动核心」重新连接。");
             renderButtons();
         }
     }; }
@@ -99,7 +100,9 @@ public final class MainActivity extends Activity {
                 if(lastSnapshot!=null)lastSnapshot.putBoolean("versionMismatch",!compatible);
                 dashboard.snapshot(lastSnapshot);
                 if(!compatible){
-                    output.setText("核心版本不一致或无法确认；请点击重启（或停止后启动）。未发送 START。");
+                    output.setText(lastPid>0
+                        ? "核心身份不匹配，未启动。点「重启核心」切换到当前版本。"
+                        : "未确认核心身份，未启动。请先「停止并恢复输出」，再启动核心。");
                     renderButtons();return;
                 }
                 if(!persist(true)){renderButtons();return;}
@@ -112,13 +115,14 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         getWindow().setDecorFitsSystemWindows(false);
         dashboard = new ControlCenterView(this);
-        connect = dashboard.action("start", "启动", v -> connect());
-        refresh = dashboard.action("refresh", "刷新设备状态", v -> query(Request.STATUS));
+        connect = dashboard.action("start", "启动核心", v -> connect());
+        refresh = dashboard.action("refresh", "刷新状态", v -> query(Request.STATUS));
         library = dashboard.action("library", "在电视打开花生", v -> query(Request.OPEN_LIBRARY));
-        restart = dashboard.action("restart", "重启", v -> stopForRestart(true));
+        restart = dashboard.action("restart", "重启核心", v -> stopForRestart(true));
         stop = dashboard.action("stop", "停止并恢复输出", v -> stop());
         output = dashboard.message();
-        output.setText("请手动启动或连接核心服务；打开 App 不会启动服务。");
+        output.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        output.setText("点「启动核心」检测电视。打开 GameCenter 不会自动启动核心或花生。");
         setContentView(dashboard);
         dashboard.setOnApplyWindowInsetsListener((v,insets)->{
             android.graphics.Insets safe=insets.getInsets(android.view.WindowInsets.Type.systemBars()
@@ -133,15 +137,51 @@ public final class MainActivity extends Activity {
     private void renderButtons() {
         connect.setEnabled(!requested && !busy && !restartPending);
         refresh.setEnabled(remote != null && !busy && !restartPending);
-        library.setEnabled(remote!=null && compatible && !busy && !restartPending && lastSnapshot!=null
-            && lastSnapshot.getBoolean("hdmiKnown",false) && lastSnapshot.containsKey("physicalHdmi")
-            && "EMPTY".equals(lastSnapshot.getString("frontend"))
-            && "READY".equals(lastSnapshot.getString("state")));
+        String blocked = libraryBlockedBy();
+        library.setEnabled(blocked==null);
+        library.setStateDescription(blocked);
         restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0);
         stop.setEnabled(!busy && !restartPending);
         dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), confirmedStopped);
         if(remote==null){lastSnapshot=null;awaitingLibrary=false;}
     }
+    private String libraryBlockedBy() {
+        if (busy || restartPending || awaitingLibrary) return "正在处理上一项操作";
+        if (remote==null) return "请先启动核心";
+        if (!compatible) return "请先切换到当前核心版本";
+        Bundle s=lastSnapshot;
+        if (s==null) return "电视输出未确认，请刷新状态";
+        if ("QUEUED_OR_RUNNING".equals(s.getString("taskState"))) return "核心正在处理上一项操作";
+        String state=s.getString("state","");
+        if ("WAIT_UNLOCK".equals(state)) return "请先解锁手机，再刷新状态";
+        if ("WAIT_SYSTEM".equals(state)) return "请等待系统就绪，再刷新状态";
+        if (!"RUNNING".equals(s.getString("lifecycle"))) return "核心未运行。请停止并恢复后重新启动";
+        if (!s.getBoolean("hdmiKnown")) return "电视输出未确认，请检查 HDMI 并刷新";
+        if (!s.containsKey("physicalHdmi")) return "请连接物理 HDMI；不使用投屏或虚拟输出";
+        return switch (s.getString("frontend","")) {
+            case "LIBRARY" -> "检测到花生游戏库已在电视前台，无需重复打开";
+            case "GAME" -> "电视有游戏正在运行，不打扰";
+            case "OTHER" -> "电视被其他应用占用，请退出该应用";
+            case "EMPTY" -> "READY".equals(state) ? null : "尚未就绪，请等待或刷新";
+            default -> "电视前台未确认，请刷新状态";
+        };
+    }
+
+    private static boolean libraryPending(Bundle s) {
+        return "OPEN_LIBRARY".equals(s.getString("pending")) || "RECOVERING".equals(s.getString("state"))
+            || "QUEUED_OR_RUNNING".equals(s.getString("taskState"));
+    }
+
+    private static String libraryReceipt(Bundle s) {
+        return switch (s.getString("frontend","")) {
+            case "LIBRARY" -> "已检测到花生游戏库在电视前台；是否铺满以电视画面为准。";
+            case "GAME" -> "检测到花生游戏在电视前台，不打扰。";
+            case "OTHER" -> "电视被其他应用占用，未确认打开花生。请退出该应用后刷新。";
+            case "EMPTY" -> "未确认在电视打开花生。若手机已有花生任务，请自然退出后再刷新。";
+            default -> "未确认电视前台。请检查 HDMI 连接并刷新状态。";
+        };
+    }
+
     private boolean persist(boolean run) {
         try { new RunIntentStore(this).write(new RunIntentStore.Value(run)); return true; }
         catch (Exception e) { output.setText("启动策略保存失败，未执行操作。"); return false; }
@@ -190,62 +230,64 @@ public final class MainActivity extends Activity {
         if (service == null || busy || (!compatible&&request!=Request.STATUS) || (passive&&cacheInFlight)) return;
         if(passive)cacheInFlight=true;else busy=true;
         long attempt = generation;
-        if(!passive)renderButtons();
+        if (!passive) {
+            output.setText(switch(request) {
+                case START -> "正在启动核心并检测电视…";
+                case OPEN_LIBRARY -> "正在核对电视与花生任务…";
+                default -> "正在核对设备状态…";
+            });
+            renderButtons();
+        }
         worker.execute(() -> {
-            String result;
-            Bundle observed = null;
-            int observedPid=-1;
+            Bundle received=null;
             try {
-                Bundle b = switch(request) {
+                received = switch(request) {
                     case STATUS -> service.getStatus(compatible);
                     case CACHED -> service.getStatus(false);
                     case OPEN_LIBRARY -> service.execute("OPEN_LIBRARY",targetGeneration);
                     default -> service.execute(request.name(),-1);
                 };
-                if (b == null || b.containsKey("error")) {
-                    result = "调用未确认：" + (b == null ? "无返回数据" : b.getString("error")
-                        + (b.containsKey("taskId")?" · 任务 "+b.getLong("taskId")+" / "+b.getString("taskState","UNKNOWN"):""));
-                } else {
-                    observed=b;
-                    observedPid=b.getInt("pid",-1);
-                    result = request == Request.OPEN_LIBRARY
-                        ? ("CONFIGURING".equals(b.getString("state")) ? "已请求启动，等待电视前台确认。" : "未确认启动，请检查外屏占用或已有花生任务。")
-                        : "状态已读取 · " + b.getString("state","UNKNOWN");
-                }
-            } catch (Exception e) { result = "IPC 失败：" + e.getClass().getSimpleName(); }
-            String message = result;
-            Bundle snapshot=observed;
-            int pid=observedPid;
+            } catch (Exception ignored) {}
+            Bundle result=received;
             runOnUiThread(() -> {
                 if(passive)cacheInFlight=false;
                 if (destroyed || attempt != generation || (passive&&(!visible||busy))) {
                     if(!destroyed&&statusDirty)requestCached();
                     return;
                 }
-                if(!passive)busy = false;
-                if(snapshot!=null){
+                if(!passive)busy=false;
+                if(result==null || result.containsKey("error")){
+                    if (!passive) {
+                        String taskState=result==null?"":result.getString("taskState","");
+                        if(request==Request.OPEN_LIBRARY)awaitingLibrary="RUNNING_UNCONFIRMED".equals(taskState);
+                        output.setText(switch(taskState) {
+                            case "CANCELLED_BEFORE_START" -> "操作尚未执行，已取消。";
+                            case "RUNNING_UNCONFIRMED" -> "操作可能还在运行。先刷新状态，不要重复点击。";
+                            default -> "未确认操作结果。请刷新状态后再决定是否重试。";
+                        });
+                        lastSnapshot=null;
+                        dashboard.snapshot(null);
+                    }
+                } else {
+                    int pid=result.getInt("pid",-1);
                     if(pid>0)lastPid=pid;
-                    lastSnapshot=new Bundle(snapshot);
-                    if(lastSnapshot!=null)lastSnapshot.putBoolean("versionMismatch",!compatible);
+                    lastSnapshot=new Bundle(result);
+                    lastSnapshot.putBoolean("versionMismatch",!compatible);
                     dashboard.snapshot(lastSnapshot);
+                    if(!compatible)output.setText("核心身份不匹配，请重启核心或先停止。");
+                    else if(restartingPid>0 && pid>0) {
+                        output.setText(pid!=restartingPid?"已确认换为新的核心进程。":"未确认更换核心进程，请刷新状态。");
+                        restartingPid=-1;
+                    } else if (request==Request.OPEN_LIBRARY || awaitingLibrary) {
+                        awaitingLibrary=libraryPending(result);
+                        if(!awaitingLibrary)output.setText(libraryReceipt(result));
+                        else if(!passive)output.setText("正在回读电视前台，请稍候。");
+                    } else if(request==Request.START) {
+                        output.setText("RUNNING".equals(result.getString("lifecycle"))
+                            ? "核心已启动；电视与花生状态以上方为准。"
+                            : "未确认核心已启动。请查看上方状态或刷新。");
+                    } else if(!passive)output.setText("已刷新设备状态。");
                 }
-                if(request==Request.OPEN_LIBRARY){
-                    awaitingLibrary=snapshot!=null && "CONFIGURING".equals(snapshot.getString("state"));
-                } else if(awaitingLibrary && snapshot!=null &&
-                        !"CONFIGURING".equals(snapshot.getString("state")) && !"RECOVERING".equals(snapshot.getString("state"))) {
-                    awaitingLibrary=false;
-                    output.setText(switch(snapshot.getString("frontend","")){
-                        case "LIBRARY" -> "已在电视前台检测到花生游戏库。";
-                        case "GAME" -> "游戏在前台，不干预。";
-                        default -> "未确认游戏库已打开。请检查电视和手机上的花生任务。";
-                    });
-                }
-                if(restartingPid>0 && pid>0) {
-                    output.setText((pid!=restartingPid?"已确认新 Root 进程":"进程 PID 未变化，重启未确认")+" · "+message);
-                    restartingPid=-1;
-                } else if(!compatible)output.setText("核心版本不一致；请重启或停止。");
-                else if(!passive||snapshot==null)output.setText(message);
-                if(!passive&&visible)android.widget.Toast.makeText(this,output.getText(),android.widget.Toast.LENGTH_SHORT).show();
                 renderButtons();
                 if(statusDirty)requestCached();
             });
@@ -257,20 +299,34 @@ public final class MainActivity extends Activity {
         if (!persist(false)) return;
         IRootControl service = remote;
         if (service != null) {
-            busy = true; renderButtons();
+            busy = true;
+            awaitingLibrary=false;
+            output.setText("正在停止核心并恢复其占用的显示设置…");
+            renderButtons();
             long attempt = generation;
             worker.execute(() -> {
-                boolean clean = false;
-                try { Bundle b = service.execute("STOP",-1); clean = "STOPPED".equals(b.getString("state")); }
+                Bundle received=null;
+                try { received=service.execute("STOP",-1); }
                 catch (Exception ignored) {}
-                boolean confirmed = clean;
+                Bundle result=received;
+                boolean confirmed=result!=null && "STOPPED".equals(result.getString("state"));
                 runOnUiThread(() -> {
                     if(destroyed || attempt != generation)return;
                     busy = false;
                     if(confirmed) {
                         requestTermination(service.asBinder(),restartAfter);
                     }
-                    else {output.setText("停止调度或清理未确认，保留服务连接以便恢复。");renderButtons();}
+                    else {
+                        if(result!=null && compatible && !result.containsKey("error")){
+                            lastSnapshot=new Bundle(result);
+                            dashboard.snapshot(lastSnapshot);
+                        } else {
+                            lastSnapshot=null;
+                            dashboard.snapshot(null);
+                        }
+                        output.setText("未确认停止或恢复完成。若电视已拔或游戏仍在运行，接回原电视并退出游戏，再点停止。");
+                        renderButtons();
+                    }
                 });
             });
             return;

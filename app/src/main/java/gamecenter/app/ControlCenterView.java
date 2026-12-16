@@ -2,6 +2,10 @@ package gamecenter.app;
 
 import android.app.Activity;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Insets;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
@@ -9,82 +13,129 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** Native, adaptive control center. No system mutations or IPC in this view. */
+/** Phone-cover and wide-window presentation of the same single physical HDMI session. */
 final class ControlCenterView extends LinearLayout {
-    private static final int BG=0xff10151c, PANEL=0xff1b2532, BORDER=0xff304052,
-        WHITE=0xffedf5ff, MUTED=0xffa4b6ce, CYAN=0xff60a5fa,
-        GREEN=0xff65e5a2, AMBER=0xffffcb76;
-    private final Activity activity;
-    private final boolean compact;
-    private final int horizontalPad, topPad, bottomPad;
-    private final TextView status, signal, foreground, message, warning, reason;
-    private final LinearLayout actions, tools;
-    private Button start;
+    private static final int BG=0xff080f20, CARD=0xff111e32, EDGE=0xff2a3d56;
+    private static final int TEXT=0xfff3f8ff, MUTED=0xffb3c5dc, CYAN=0xff77e8ff;
+    private static final int GOOD=0xff9af0c7, WARN=0xffffd594, INK=0xff071622;
+    private static final int DISABLED=0xff91a5bf;
+    private static final int MATCH=LayoutParams.MATCH_PARENT, WRAP=LayoutParams.WRAP_CONTENT;
+
+    private final FrameLayout frame;
+    private final LinearLayout content, dashboard, controls, tv, primary, advanced, utility;
+    private final TextView title, tagline, service, signal, tvNote, window, recovery, message, version;
+    private final DockArtwork artwork;
+    private final Button expand;
+    private Button start, open;
     private Bundle data;
-    private boolean connected, pending, stopped;
+    private Insets insets=Insets.NONE;
+    private boolean connected, pending, stopped, expanded;
+    private int layoutClass=-1;
 
     ControlCenterView(Activity a) {
         super(a);
-        activity=a;
-        var cfg=a.getResources().getConfiguration();
-        compact=cfg.screenWidthDp<500 || cfg.screenHeightDp<500;
-        horizontalPad=dp(compact?10:24);
-        topPad=bottomPad=dp(compact?6:16);
         setOrientation(VERTICAL);
-        setBackground(gradient(new int[]{BG,0xff111b2b,BG},0,0));
-        setPadding(horizontalPad,topPad,horizontalPad,bottomPad);
-        LinearLayout title=horizontal();
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        title.addView(text("GameCenter",compact?19:26,WHITE,true),new LayoutParams(0,-2,1));
-        title.addView(text("v"+BuildConfig.VERSION_NAME.replace("-candidate",""),13,CYAN,true));
-        addView(title);
-        space(this,compact?6:16);
+        setBackground(shape(BG,BG,0,0));
 
         ScrollView scroll=new ScrollView(a);
-        addView(scroll,new LayoutParams(-1,0,1));
-        LinearLayout content=vertical();
-        scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
-        LinearLayout tv=panel("电视 · HDMI","",CYAN);
-        content.addView(tv);
-        signal=text("",compact?17:22,WHITE,true);
-        foreground=text("",compact?13:15,MUTED,false);
-        status=text("",compact?13:15,MUTED,false);
-        warning=text("",compact?13:15,AMBER,false);
-        tv.addView(signal);
-        tv.addView(foreground);
-        tv.addView(status);
-        tv.addView(warning);
-        space(content,compact?4:12);
-        actions=vertical();
-        content.addView(actions);
-        message=text("",compact?12:14,MUTED,false);
-        message.setPadding(dp(4),dp(6),dp(4),dp(10));
-        content.addView(message);
-        tools=horizontal();
-        content.addView(tools);
-        reason=text("",compact?12:14,MUTED,false);
-        reason.setPadding(dp(4),dp(8),dp(4),dp(8));
-        content.addView(reason);
+        scroll.setClipToPadding(false);
+        addView(scroll,new LayoutParams(MATCH,0,1));
+        frame=new FrameLayout(a);
+        scroll.addView(frame,new ScrollView.LayoutParams(MATCH,WRAP));
+        content=column();
+        frame.addView(content,new FrameLayout.LayoutParams(MATCH,WRAP,Gravity.TOP|Gravity.CENTER_HORIZONTAL));
+
+        LinearLayout brand=new LinearLayout(a);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        View mark=new View(a);
+        mark.setBackground(shape(0xff5bddfb,0xff449be5,4,0));
+        mark.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LayoutParams marker=new LayoutParams(dp(6),dp(26));
+        marker.rightMargin=dp(12);
+        brand.addView(mark,marker);
+        title=label("GameCenter",24,TEXT,true);
+        title.setAccessibilityHeading(true);
+        title.setLetterSpacing(-0.035f);
+        brand.addView(title,new LayoutParams(0,WRAP,1));
+        content.addView(brand,new LayoutParams(MATCH,WRAP));
+        tagline=label("电视游戏底座  /  HDMI",13,MUTED,false);
+        content.addView(tagline,new LayoutParams(MATCH,WRAP));
+
+        dashboard=column();
+        content.addView(dashboard,new LayoutParams(MATCH,WRAP));
+        tv=column();
+        tv.setBackground(shape(0xff142139,CARD,20,EDGE));
+        dashboard.addView(tv,new LayoutParams(MATCH,WRAP));
+
+        artwork=new DockArtwork();
+        tv.addView(artwork,new LayoutParams(MATCH,dp(138)));
+        TextView hdmi=label("HDMI · 实际物理输出",13,CYAN,true);
+        hdmi.setAccessibilityHeading(true);
+        tv.addView(hdmi,new LayoutParams(MATCH,WRAP));
+        signal=label("",27,TEXT,true);
+        signal.setLetterSpacing(-0.027f);
+        addWithGap(tv,signal,3);
+        tvNote=label("",14,MUTED,false);
+        addWithGap(tv,tvNote,4);
+
+        controls=column();
+        dashboard.addView(controls,new LayoutParams(MATCH,WRAP));
+        service=label("",13,MUTED,true);
+        service.setPadding(dp(10),dp(4),dp(10),dp(4));
+        service.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        controls.addView(service,new LayoutParams(WRAP,WRAP));
+        primary=column();
+        addWithGap(controls,primary,8);
+        // The activity owns the two handlers; exactly one is shown for the current lifecycle.
+        recovery=label("",13,WARN,false);
+        addWithGap(controls,recovery,6);
+        message=label("",13,MUTED,false);
+        message.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        addWithGap(controls,message,6);
+
+        expand=button("诊断与恢复",false);
+        expand.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+        expand.setOnClickListener(v->{ expanded=!expanded; renderExpanded(); });
+        addWithGap(controls,expand,12);
+        advanced=column();
+        advanced.setBackground(shape(CARD,CARD,16,EDGE));
+        advanced.setPadding(dp(12),dp(10),dp(12),dp(10));
+        addWithGap(controls,advanced,4);
+        window=label("",13,MUTED,false);
+        advanced.addView(window,new LayoutParams(MATCH,WRAP));
+        utility=column();
+        addWithGap(advanced,utility,6);
+        version=label("版本 "+ BuildConfig.VERSION_NAME,12,MUTED,false);
+        addWithGap(advanced,version,4);
+
+        renderExpanded();
         render();
     }
 
     Button action(String key,String label,OnClickListener listener) {
-        boolean auxiliary=key.equals("refresh") || key.equals("restart");
-        Button button=styledButton(label,key.equals("stop")?AMBER:CYAN);
-        button.setOnClickListener(listener);
-        LayoutParams p=auxiliary?new LayoutParams(0,-2,1):lp(-1,-2);
-        if (key.equals("restart")) p.leftMargin=dp(6);
-        p.bottomMargin=dp(compact?4:8);
-        (auxiliary?tools:actions).addView(button,p);
-        if(key.equals("start")) start=button;
-        return button;
+        boolean mainAction=key.equals("start")||key.equals("library");
+        Button b=button(label,mainAction);
+        b.setOnClickListener(listener);
+        if(mainAction) {
+            primary.addView(b,new LayoutParams(MATCH,WRAP));
+            if(key.equals("start"))start=b;else open=b;
+        } else if(key.equals("stop")){
+            // Keep stop reachable even offline so an older daemon can restore its owned mode.
+            controls.addView(b,controls.indexOfChild(expand),gapParams(6));
+        } else {
+            addWithGap(utility,b,6);
+        }
+        render();
+        return b;
     }
-    void initialFocus(){ start.requestFocus(); }
-    TextView message(){return message;}
+
+    void initialFocus(){ if(start!=null && start.isShown())start.requestFocus(); }
+    TextView message(){ return message; }
     void connection(boolean connected,boolean pending,boolean stopped){
         this.connected=connected;
         this.pending=pending;
@@ -93,85 +144,198 @@ final class ControlCenterView extends LinearLayout {
         render();
     }
     void snapshot(Bundle b){ data=b; render(); }
+    void safeInsets(Insets value){
+        if(value.equals(insets))return;
+        insets=value;
+        layoutClass=-1;
+        requestLayout();
+    }
+
+    @Override protected void onMeasure(int w,int h) {
+        int width=Math.max(1,MeasureSpec.getSize(w)-insets.left-insets.right);
+        float scale=getResources().getConfiguration().fontScale;
+        int fitted=width>=dp(800) && scale<=1.25f ? 2 : width<dp(510)?0:1;
+        if(fitted!=layoutClass)applyLayout(fitted);
+        var outer=(FrameLayout.LayoutParams)content.getLayoutParams();
+        int limit=dp(fitted==2?1056:630);
+        int pad=dp(fitted==0?12:24);
+        int desired=Math.min(limit,Math.max(1,width-2*pad));
+        if(outer.width!=desired)outer.width=desired;
+        super.onMeasure(w,h);
+    }
+
+    private void applyLayout(int type){
+        layoutClass=type;
+        boolean compact=type==0, wide=type==2;
+        frame.setPadding(insets.left,insets.top+dp(compact?8:wide?28:18),insets.right,insets.bottom+dp(16));
+        title.setTextSize(compact?22:wide?38:31);
+        tagline.setVisibility(compact?GONE:VISIBLE);
+        dashboard.setOrientation(wide?HORIZONTAL:VERTICAL);
+        dashboard.setLayoutParams(gapParams(wide?22:compact?8:16));
+        tv.setPadding(dp(compact?12:wide?22:17),dp(compact?10:17),dp(compact?12:wide?22:17),dp(compact?10:17));
+        signal.setTextSize(compact?22:wide?32:27);
+        artwork.setVisibility(wide?VISIBLE:GONE);
+        tv.setLayoutParams(wide?new LayoutParams(0,WRAP,1.14f):new LayoutParams(MATCH,WRAP));
+        LayoutParams rail=wide?new LayoutParams(0,WRAP,1):gapParams(compact?8:12);
+        if(wide)rail.leftMargin=dp(20);
+        controls.setLayoutParams(rail);
+    }
+
+    private void renderExpanded(){
+        advanced.setVisibility(expanded?VISIBLE:GONE);
+        set(expand,expanded?"收起诊断与恢复  −":"诊断与恢复  +");
+        expand.setContentDescription(expanded?"收起诊断与恢复":"展开诊断与恢复");
+    }
+
     private void render() {
-        boolean valid=connected && data!=null && !data.getBoolean("versionMismatch");
+        boolean mismatch=connected&&data!=null&&data.getBoolean("versionMismatch");
+        boolean valid=connected&&data!=null&&!mismatch;
         String state=valid?data.getString("state",""):"";
-        String phase=switch(state){
+        boolean known=valid&&data.getBoolean("hdmiKnown");
+        String actual=known?data.getString("physicalHdmi",""):"";
+        boolean physical=!actual.isBlank();
+        String front=physical?data.getString("frontend","UNKNOWN"):"";
+        String phase=pending?"处理中":mismatch?"需重启服务":switch(state){
             case "WAIT_SYSTEM" -> "等待系统";
             case "WAIT_UNLOCK" -> "等待解锁";
-            case "IDLE" -> "等待接入电视";
-            case "CONFIGURING" -> "等待回读";
+            case "IDLE" -> "等候电视";
+            case "CONFIGURING", "RECOVERING" -> "检测中";
             case "READY" -> "服务就绪";
-            case "GAMING" -> "游戏中，不打扰";
-            case "RECOVERING" -> "重新检测中";
+            case "GAMING" -> "游戏中";
             case "DEGRADED" -> "操作受限";
-            case "STOPPED" -> "已停止";
-            default -> stopped?"已停止":connected?"等待版本确认":"未连接";
+            case "STOPPED" -> "服务已停止";
+            default -> stopped?"服务已停止":connected?"正在连接":"服务未启动";
         };
-        status.setText(pending?"处理中…":phase);
-        status.setTextColor("READY".equals(state)?GREEN:"DEGRADED".equals(state)?AMBER:MUTED);
-        boolean known=valid && data.getBoolean("hdmiKnown");
-        signal.setText(known?data.getString("physicalHdmi","未检测到电视"):"输出未确认");
-        signal.setTextColor(known && data.getBoolean("physical1080p60")?GREEN:WHITE);
-        String front=known && data.containsKey("physicalHdmi")?data.getString("frontend","UNKNOWN"):"";
-        foreground.setText(switch(front){
-            case "EMPTY" -> "电视空闲";
-            case "GAME" -> "花生游戏在前台";
-            case "LIBRARY" -> "花生游戏库在前台，未验证全屏";
-            case "OTHER" -> "电视已被占用。请退出电视应用，从手机小外屏操作。";
-            case "UNKNOWN" -> "无法确认前台，不操作";
-            default -> "";
+        int tone=pending?CYAN:mismatch||"DEGRADED".equals(state)?WARN:
+            "READY".equals(state)||"GAMING".equals(state)?GOOD:MUTED;
+        if(service.getCurrentTextColor()!=tone || service.getBackground()==null) {
+            service.setTextColor(tone);
+            service.setBackground(shape(0xff16283a,0xff16283a,50,EDGE));
+        }
+        set(service,"●  "+phase);
+        service.setContentDescription(phase);
+        set(signal,physical?modeLabel(actual):known?"未连接电视":"输出待检测");
+        signal.setTextColor(physical&&data.getBoolean("physical1080p60")?GOOD:TEXT);
+        artwork.setSignal(physical);
+        set(tvNote, switch(front){
+            case "EMPTY" -> "电视空闲，等待打开花生。";
+            case "LIBRARY" -> "花生游戏库已在电视前台。";
+            case "GAME" -> "花生正在运行，不打扰。";
+            case "OTHER" -> "电视已有应用，请退出后在手机外屏操作。";
+            case "UNKNOWN" -> "前台未确认，暂不启动花生。";
+            default -> mismatch?"先在诊断与恢复中重启服务。":
+                known?"接上 HDMI 后将自动检测。":
+                pending?"等待系统回读实际输出。":
+                connected?"可从诊断与恢复手动刷新。":"启动服务后检测电视。";
         });
-        foreground.setVisibility(front.isEmpty()?GONE:VISIBLE);
-        warning.setText(valid?data.getString("migrationNotice",""):"");
-        warning.setVisibility(warning.length()==0?GONE:VISIBLE);
-        String detail=valid?data.getString("reason",""):"";
-        reason.setText(switch(detail){
+        String reason=valid?data.getString("reason",""):"";
+        String warning=valid?data.getString("migrationNotice",""):"";
+        String detail=switch(reason){
             case "retaining actual TV mode" -> "未确认 1080p60，以上方实际输出为准。";
-            case "requesting physical 1080p60" -> "正在请求 1080p60。";
+            case "requesting physical 1080p60" -> "正在请求物理 1080p60。";
             case "library launch blocked or not confirmed", "library not observed on TV" ->
-                "请先退出其他屏幕上的花生任务，然后刷新。";
+                "请先退出手机上的花生任务，再刷新。";
             case "display cleanup incomplete; reconnect TV or exit game and retry stop" ->
-                "恢复未完成。请接回原电视、退出游戏，再点停止。";
-            case "HDMI discovery uncertain", "observation failed" -> "请检查 HDMI 连接并刷新。";
+                "恢复未完成：接回原电视、退出游戏，再点停止。";
+            case "HDMI discovery uncertain", "observation failed" -> "请检查 HDMI 连接后刷新。";
             default -> "";
-        });
-        reason.setVisibility(reason.length()==0?GONE:VISIBLE);
+        };
+        set(recovery,warning.isEmpty()?detail:detail.isEmpty()?warning:warning+"\n"+detail);
+        recovery.setVisibility(recovery.length()==0?GONE:VISIBLE);
+
+        String logical=physical?data.getString("logicalHdmi",""):"";
+        int saved=valid?data.getInt("displayResources",-1):-1;
+        String contentStatus=logical.isBlank()?"窗口可用尺寸：未确认":"窗口可用尺寸："+modeLabel(logical);
+        if(physical)contentStatus+="\n窗口尺寸不能用来确认游戏是否全屏。";
+        if(saved>=0)contentStatus+="\n显示恢复记录："+saved;
+        set(window,contentStatus);
+
+        if(start!=null)start.setVisibility(connected?GONE:VISIBLE);
+        if(open!=null)open.setVisibility(connected?VISIBLE:GONE);
     }
-    void safeInsets(android.graphics.Insets safe){setPadding(horizontalPad+safe.left,topPad+safe.top,horizontalPad+safe.right,bottomPad+safe.bottom);}
+
+    private static String modeLabel(String mode){return mode.replace('x','×').replaceAll("\\s*Hz\\b"," Hz");}
+    private static void set(TextView view,String value){if(!value.contentEquals(view.getText()))view.setText(value);}
+    private LayoutParams gapParams(int gap){
+        LayoutParams p=new LayoutParams(MATCH,WRAP);p.topMargin=dp(gap);return p;
+    }
+    private void addWithGap(LinearLayout c,View child,int gap){c.addView(child,gapParams(gap));}
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private LayoutParams lp(int w,int h){return new LayoutParams(w,h);}
-    private LinearLayout vertical(){LinearLayout l=new LinearLayout(activity);l.setOrientation(VERTICAL);return l;}
-    private LinearLayout horizontal(){LinearLayout l=new LinearLayout(activity);l.setOrientation(HORIZONTAL);return l;}
-    private void space(LinearLayout l,int h){l.addView(new View(activity),lp(1,dp(h)));}
-    private TextView text(String s,float size,int color,boolean bold){
-        TextView t=new TextView(activity);t.setText(s);t.setTextSize(size);t.setTextColor(color);
-        t.setTypeface(Typeface.create("sans-serif",bold?Typeface.BOLD:Typeface.NORMAL));t.setIncludeFontPadding(false);return t;
+    private LinearLayout column(){ LinearLayout l=new LinearLayout(getContext());l.setOrientation(VERTICAL);return l; }
+    private TextView label(String title,float size,int color,boolean strong){
+        TextView t=new TextView(getContext());t.setText(title);t.setTextColor(color);t.setTextSize(size);
+        if(strong)t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        return t;
     }
-    private GradientDrawable gradient(int[] colors,int radius,int stroke){
-        GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,colors);d.setCornerRadius(dp(radius));
-        if(stroke!=0)d.setStroke(dp(1),stroke);return d;
+    private GradientDrawable shape(int a,int b,int radius,int border){
+        GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{a,b});
+        d.setCornerRadius(dp(radius));
+        if(border!=0)d.setStroke(dp(1),border);
+        return d;
     }
-    private GradientDrawable tile(int color,int edge,int width){
-        GradientDrawable d=gradient(new int[]{color,color},12,0);d.setStroke(dp(width),edge);return d;
-    }
-    private Button styledButton(String title,int accent){
-        Button b=new Button(activity);b.setText(title);b.setAllCaps(false);b.setTextSize(compact?14:15);
-        b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));b.setGravity(Gravity.CENTER);
-        b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setPadding(dp(8),dp(6),dp(8),dp(6));
-        b.setStateListAnimator(null);b.setFocusable(true);b.setFocusableInTouchMode(false);b.setId(View.generateViewId());
-        b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff71809a,WHITE}));
-        StateListDrawable state=new StateListDrawable();
-        state.addState(new int[]{-android.R.attr.state_enabled},tile(0xff182238,0xff28344a,1));
-        state.addState(new int[]{android.R.attr.state_focused},tile(0xff205276,accent,3));
-        state.addState(new int[]{android.R.attr.state_pressed},tile(0xff284764,accent,2));
-        state.addState(new int[]{},tile(0xff293747,0xff354d73,1));
-        b.setBackground(state);
+    private Button button(String text,boolean primary){
+        Button b=new Button(getContext());
+        b.setId(View.generateViewId());
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(primary?17:14);
+        b.setMinHeight(dp(primary?52:48));
+        b.setMinimumHeight(dp(primary?52:48));
+        b.setPadding(dp(14),dp(9),dp(14),dp(9));
+        b.setStateListAnimator(null);
+        b.setBackgroundTintList(null);
+        int[][] states={{-android.R.attr.state_enabled},{android.R.attr.state_focused},
+            {android.R.attr.state_pressed},{}};
+        StateListDrawable fill=new StateListDrawable();
+        fill.addState(states[0],shape(0xff152236,0xff152236,12,EDGE));
+        fill.addState(states[1],shape(0xfff4fcff,0xffaeedfc,12,0xfff4fcff));
+        fill.addState(states[2],shape(primary?0xff47c1db:0xff235572,primary?0xff47c1db:0xff235572,12,0));
+        fill.addState(states[3],primary?shape(0xff70e7fa,0xff62c6ff,12,0):shape(0xff132338,0xff132338,12,EDGE));
+        b.setTextColor(new ColorStateList(states,new int[]{DISABLED,INK,primary?INK:TEXT,primary?INK:TEXT}));
+        b.setBackground(fill);
         return b;
     }
-    private LinearLayout panel(String title,String subtitle,int color){
-        LinearLayout l=vertical();l.setPadding(dp(compact?9:14),dp(compact?5:12),dp(compact?9:14),dp(compact?5:14));
-        l.setBackground(gradient(new int[]{PANEL,PANEL},16,BORDER));
-        l.addView(text(title,compact?12:19,color,true));if(!subtitle.isEmpty()){TextView sub=text(subtitle,12,MUTED,false);sub.setPadding(0,dp(4),0,dp(compact?6:10));l.addView(sub);}return l;
+
+    /** Decorative, static and visible only in wide layouts; never receives input. */
+    private final class DockArtwork extends View {
+        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path cable=new Path();
+        private boolean signal;
+        DockArtwork(){ super(ControlCenterView.this.getContext());setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO); }
+        void setSignal(boolean value){if(value!=signal){signal=value;if(isShown())invalidate();}}
+        @Override protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float scale=Math.min(getWidth()/400f,getHeight()/145f);
+            c.save();
+            c.translate((getWidth()-400*scale)/2f,(getHeight()-145*scale)/2f);
+            c.scale(scale,scale);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xff0c192d);
+            c.drawRoundRect(10,4,390,138,22,22,p);
+            p.setColor(0xff192e49);
+            for(int y=16;y<=127;y+=12)for(int x=24;x<=376;x+=16)c.drawCircle(x,y,1,p);
+            p.setColor(0xff183650);
+            c.drawRoundRect(27,46,76,130,9,9,p);
+            p.setColor(0xff2e5574);
+            c.drawRoundRect(32,51,71,85,6,6,p);
+            p.setColor(0xff203b57);
+            c.drawRoundRect(210,12,358,100,10,10,p);
+            p.setColor(0xff102845);
+            c.drawRoundRect(218,20,350,92,5,5,p);
+            p.setColor(signal?CYAN:0xff65839f);
+            c.drawCircle(338,81,2.5f,p);
+            c.drawRoundRect(272,105,296,109,2,2,p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(2.5f);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            cable.reset();
+            cable.moveTo(79,95);
+            cable.cubicTo(129,95,120,49,154,49);
+            cable.lineTo(201,49);
+            c.drawPath(cable,p);
+            p.setStyle(Paint.Style.FILL);
+            c.drawCircle(151,49,4,p);
+            c.restore();
+        }
     }
 }

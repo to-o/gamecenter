@@ -47,7 +47,15 @@ check("FLAG_KEEP_SCREEN_ON" not in main and "refreshTick" not in main and "postD
 check("case CACHED -> service.getStatus(false)" in main and "listen(remote,false)" in main and "requestCached()" in main, "event-only cached UI and pause unsubscribe")
 check("oneway interface IStatusListener" in (app / "aidl/gamecenter/app/IStatusListener.aidl").read_text(), "one-way cache invalidation")
 check("if(next==null||!next.equals(before))notifyChange();" in sources, "unchanged callback filtering")
-check("getStatus(false)" in main and "CoreIdentity.matches(result)" in main and "未发送 START" in main, "legacy-compatible version gate")
+handshake = main.split("private void handshake()", 1)[1].split("@Override public void onCreate", 1)[0]
+reject = handshake.split("if(!compatible)", 1)[1].split("if(!persist(true))", 1)[0]
+check("getStatus(false)" in handshake and "CoreIdentity.matches(result)" in handshake
+      and "return;" in reject and "query(Request.START)" not in reject, "legacy-compatible version gate")
+check("libraryBlockedBy()" in main and '"RUNNING".equals(s.getString("lifecycle"))' in main
+      and '"QUEUED_OR_RUNNING".equals(s.getString("taskState"))' in main
+      and "library.setStateDescription(blocked)" in main, "safe launch gating is accessible")
+check("libraryReceipt(result)" in main and "是否铺满以电视画面为准" in main and
+      "if(!awaitingLibrary)" in main, "library receipt is separate from fullscreen and follows observation")
 check("CANCELLED_BEFORE_START" in sources and "RUNNING_UNCONFIRMED" in sources and "cancelBeforeStart()" in core, "explicit task timeout states")
 check("wm_set_resumed_activity:I" in sources and "onForegroundChanged()" in core, "single event source foreground hints")
 check("DisplayResourceJournal" in sources and "readValue" in sources and "requireSafe" in sources, "display writes journaled with fresh guard")
