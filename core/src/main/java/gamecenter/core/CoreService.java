@@ -12,7 +12,6 @@ public final class CoreService implements AutoCloseable {
         default boolean runRequested() { return true; }
         /** Publish cache invalidation only; must not trigger a new observation. */
         default void statusChanged() {}
-        default boolean prepareDisplay(Snapshot expected) throws Exception { return false; }
         default boolean restoreDisplay() throws Exception { return true; }
         /**
          * Re-read and validate physical display/session and action preconditions immediately
@@ -217,10 +216,9 @@ public final class CoreService implements AutoCloseable {
             if (hdmi.modeReads == 0) {
                 hdmi.modeReads = 1;
                 set(State.CONFIGURING,"requesting physical 1080p60",s,Action.PREFER_HDMI_MODE,1);
-                boolean armed = false;
-                try { armed = platform.prepareDisplay(s); }
-                catch (Exception ignored) { /* Try the independently guarded system preference. */ }
-                if (!armed && platform.runRequested()) {
+                // An automatic request must be scoped to this display: a global hotplug
+                // selector cannot distinguish a replug from swapping to a different monitor.
+                if (platform.runRequested()) {
                     try { platform.perform(Action.PREFER_HDMI_MODE, s); }
                     catch (Exception ignored) { /* Only the physical readback determines the result. */ }
                 }
@@ -229,9 +227,14 @@ public final class CoreService implements AutoCloseable {
             }
             if (++hdmi.modeReads <= 3) { scheduleRetry(); return; }
         }
-        hdmi.modeDone = true;
-        set(State.READY, s.hdmi().physical1080p60() ? "physical 1080p60" : "retaining actual TV mode",
-            s,Action.NONE,0);
+        // Not qualifying yet is not an attempt. A later physical 4K mode in the
+        // same idle HDMI connection may qualify, but a previous attempt is never repeated.
+        hdmi.modeDone |= hdmi.modeReads > 0;
+        String reason = s.hdmi().physical1080p60() ? "physical 1080p60"
+            : !s.hdmi().physicalUhd4k() ? "retaining non-4K TV mode"
+            : hdmi.modeReads == 0 ? "4K TV has no eligible 1080p60 request"
+            : "retaining actual TV mode";
+        set(State.READY,reason,s,Action.NONE,0);
     }
     private void retryObservation(String reason,Snapshot s){
         if(hdmi.failedReads>=3){cancelRetry();hdmi.libraryReads=0;set(State.DEGRADED,reason,s,Action.NONE,hdmi.failedReads);return;}

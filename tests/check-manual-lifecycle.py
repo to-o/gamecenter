@@ -59,7 +59,9 @@ check("libraryReceipt(result)" in main and "是否铺满以电视画面为准" i
 check("CANCELLED_BEFORE_START" in sources and "RUNNING_UNCONFIRMED" in sources and "cancelBeforeStart()" in core, "explicit task timeout states")
 check("wm_set_resumed_activity:I" in sources and "onForegroundChanged()" in core, "single event source foreground hints")
 check("DisplayResourceJournal" in sources and "readValue" in sources and "requireSafe" in sources, "display writes journaled with fresh guard")
-check("DrmInventory.connected()" in sources and "VALIDATED_EDID" in sources, "vendor profile requires verified EDID")
+check("DrmInventory.connected()" in sources and "VALIDATED_EDID" in sources, "reserved vendor profile requires verified EDID")
+check("hdmiMode.prepare(" not in sources and "prepareDisplay(" not in sources+core,
+      "automatic HDMI never invokes a global vendor write")
 monitor = (app / "java/gamecenter/app/DeviceMonitor.java").read_text()
 reader = (app / "java/gamecenter/app/TelemetryRootService.java").read_text()
 monitorAidl = (app / "aidl/gamecenter/app/IDeviceTelemetry.aidl").read_text()

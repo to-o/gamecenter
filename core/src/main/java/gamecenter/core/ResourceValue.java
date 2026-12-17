@@ -17,6 +17,16 @@ public final class ResourceValue {
         float hz=Float.parseFloat(v[2]);
         return positive(v[0])&&positive(v[1])&&Float.isFinite(hz)&&hz>0&&hz<=1000;
     }
+    /** Normalize only the unset values emitted by standard Android and this One UI build. */
+    public static String preferredModeReadback(String output){
+        final String prefix="User preferred display mode: ";
+        if(output==null||!output.trim().startsWith(prefix))
+            throw new IllegalArgumentException("preferred mode unreadable");
+        String value=output.trim().substring(prefix.length()).trim();
+        if(value.equals("null")||value.equals("-1 -1 0.0"))return null;
+        if(!validMode(value))throw new IllegalArgumentException("preferred mode invalid");
+        return value;
+    }
     public static boolean sameMode(String a,String b){
         if(a==null||b==null)return Objects.equals(a,b);
         if(!validMode(a)||!validMode(b))return false;

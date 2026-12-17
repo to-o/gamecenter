@@ -17,9 +17,8 @@ public final class CorePolicy {
         public boolean physical1080p60() {
             return physicalWidth == 1920 && physicalHeight == 1080 && near60(physicalHz);
         }
-        public boolean highResolution() {
-            return (physicalWidth == 3840 && physicalHeight == 2160)
-                || (physicalWidth == 2560 && physicalHeight == 1440);
+        public boolean physicalUhd4k() {
+            return isUhd4k(physicalWidth, physicalHeight);
         }
         public String sessionKey() { return id + ":" + uniqueId; }
     }
@@ -33,9 +32,10 @@ public final class CorePolicy {
             return systemReady && unlocked && dependencyReady && displayKnown && hdmi != null;
         }
     }
+    public static boolean isUhd4k(int width,int height) { return width==3840 && height==2160; }
     public static boolean near60(float hz) { return Float.isFinite(hz) && hz >= 59.9f && hz <= 60.1f; }
     public static boolean physicalModeEligible(Snapshot s) {
-        return s.available() && s.frontend() == Frontend.EMPTY && s.hdmi().highResolution()
+        return s.available() && s.frontend() == Frontend.EMPTY && s.hdmi().physicalUhd4k()
             && near60(s.hdmi().preferred1080Hz());
     }
 }

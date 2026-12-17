@@ -98,7 +98,12 @@ public final class CoreTests {
 
         check(HD.physical1080p60() && !physicalModeEligible(snap(HD,Frontend.EMPTY)),"native 59.94 untouched");
         check(physicalModeEligible(snap(UHD,Frontend.EMPTY)),"4K with 1080p60 support");
-        check(physicalModeEligible(snap(new Display(6,"local:4",2560,1440,60,59.94f),Frontend.EMPTY)),"2K TV with 59.94Hz");
+        for(float hz:new float[]{60,100,120})
+            check(!physicalModeEligible(snap(new Display(6,"local:4",2560,1440,hz,59.94f),Frontend.EMPTY)),"2K remains untouched at "+hz);
+        check(!physicalModeEligible(snap(new Display(6,"local:5",1920,1080,120,60),Frontend.EMPTY)),"1080p120 remains untouched");
+        check(!physicalModeEligible(snap(new Display(6,"local:4",4096,2160,60,60),Frontend.EMPTY)),"not exact 3840x2160 UHD");
+        check(!physicalModeEligible(snap(new Display(6,"local:4",3840,2160,60,30),Frontend.EMPTY)),"1080p30 does not qualify");
+        check(physicalModeEligible(snap(new Display(6,"local:4",3840,2160,60,59.94f),Frontend.EMPTY)),"UHD supports 1080p59.94");
         check(!physicalModeEligible(snap(new Display(6,"local:4",3440,1440,60,60),Frontend.EMPTY)),"ultrawide not targeted");
         check(!physicalModeEligible(snap(new Display(6,"local:4",3840,2160,60,0),Frontend.EMPTY)),"no advertised 1080p mode");
         check(!physicalModeEligible(new Snapshot(true,false,true,true,UHD,Frontend.EMPTY)),"locked phone");
@@ -142,28 +147,29 @@ public final class CoreTests {
             var result=awaitState(c,State.READY,2000);
             check(result.observation().frontend()==Frontend.LIBRARY && confirmed.calls.get()==1,"library read back independently");
         }
-        AtomicInteger prepareCalls=new AtomicInteger(),restoreCalls=new AtomicInteger();
-        Fake vendor=new Fake(snap(null,Frontend.EMPTY)){
-            @Override public boolean prepareDisplay(Snapshot expected){
-                prepareCalls.incrementAndGet();
-                return true;
-            }
+        AtomicInteger restoreCalls=new AtomicInteger();
+        Display qhd=new Display(UHD.id(),UHD.uniqueId(),2560,1440,100,60);
+        Fake physical=new Fake(snap(null,Frontend.EMPTY)){
             @Override public boolean restoreDisplay(){restoreCalls.incrementAndGet();return true;}
         };
-        try(CoreService c=new CoreService(vendor,20)){
-            cmd(c,STATUS);check(prepareCalls.get()==0,"cold status never arms vendor profile");
-            check(cmd(c,START).state()==State.IDLE && prepareCalls.get()==0,"no write before physical attach");
-            vendor.snapshot=snap(UHD,Frontend.GAME);
+        try(CoreService c=new CoreService(physical,20)){
+            cmd(c,STATUS);check(physical.calls.get()==0,"cold status never changes display");
+            check(cmd(c,START).state()==State.IDLE && physical.calls.get()==0,"no write before physical attach");
+            physical.snapshot=snap(qhd,Frontend.EMPTY);
+            c.onObservationChanged();
+            check(awaitState(c,State.READY,1000).reason().equals("retaining non-4K TV mode")
+                && physical.calls.get()==0,"physical 2K session has zero mutations and truthful status");
+            physical.snapshot=snap(UHD,Frontend.GAME);
             c.onObservationChanged();awaitState(c,State.GAMING,1000);
-            check(prepareCalls.get()==0,"no write over a game");
-            vendor.snapshot=snap(UHD,Frontend.EMPTY);
+            check(physical.calls.get()==0,"no write over a game");
+            physical.snapshot=snap(UHD,Frontend.EMPTY);
             c.onObservationChanged();
             var actual=awaitState(c,State.READY,2000);
-            check(prepareCalls.get()==1 && vendor.calls.get()==0,"mode armed once after game leaves");
-            check(!actual.observation().hdmi().physical1080p60(),"no false claim after unconfirmed mode");
+            check(physical.calls.get()==1,"same session may request mode once when actually 4K and idle");
+            check(!actual.observation().hdmi().physical1080p60()&&actual.reason().equals("retaining actual TV mode"),"no false claim after unconfirmed mode");
             for(int i=0;i<10;i++)c.onObservationChanged();
-            cmd(c,STATUS);check(prepareCalls.get()==1,"no vendor property rewrite on callbacks");
-            cmd(c,STOP);check(restoreCalls.get()==1,"manual stop restores owned vendor mode");
+            cmd(c,STATUS);check(physical.calls.get()==1,"no repeated system preference writes on callbacks");
+            cmd(c,STOP);check(restoreCalls.get()==1,"manual stop still restores owned legacy resources");
         }
         Fake standard=new Fake(snap(UHD,Frontend.EMPTY)){
             @Override public void perform(Action a,Snapshot s){
@@ -242,6 +248,13 @@ public final class CoreTests {
         }
         check(ResourceValue.validSize("1920x1080")&&!ResourceValue.validSize("0x1080")&&!ResourceValue.validSize("1920x1080;id"),"strict logical size resource");
         check(ResourceValue.validMode("1920 1080 60.000004")&&!ResourceValue.validMode("1920 1080 NaN")&&!ResourceValue.validMode("1920 1080 60;id"),"strict physical mode resource");
+        check(ResourceValue.preferredModeReadback("User preferred display mode: null")==null
+            &&ResourceValue.preferredModeReadback("User preferred display mode: -1 -1 0.0")==null,"Android and One UI unset modes normalize to no preference");
+        check(ResourceValue.preferredModeReadback("User preferred display mode: 2560 1440 60.0").equals("2560 1440 60.0"),"explicit user preference is kept verbatim");
+        try {
+            ResourceValue.preferredModeReadback("User preferred display mode: -1 1080 60.0");
+            throw new AssertionError("malformed mode normalized");
+        }catch(IllegalArgumentException e){check(true,"partial/invalid preference fails closed");}
         check(ResourceValue.sameMode("1920 1080 60","1920 1080 60.000004")&&!ResourceValue.sameMode("1920 1080 59.94","1920 1080 60")&&!ResourceValue.sameMode(null,"1920 1080 60"),"compare exact mode with float readback tolerance");
         var cpuBefore=TelemetryNumbers.cpu("cpu 10 0 5 70 10 1 3 1 2 1");
         var cpuAfter=TelemetryNumbers.cpu("cpu 25 0 12 90 10 2 5 2 5 2");

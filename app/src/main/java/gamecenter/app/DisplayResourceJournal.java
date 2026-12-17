@@ -68,13 +68,8 @@ final class DisplayResourceJournal {
     static String readValue(Kind kind,int id) throws Exception {
         String d=Integer.toString(id);
         if(kind==Kind.PREFERRED){
-            String s=ExternalDisplayActions.run("/system/bin/cmd","display","get-user-preferred-display-mode",d).trim();
-            String prefix="User preferred display mode: ";
-            if(!s.startsWith(prefix))throw new IOException("preferred mode unreadable");
-            String v=s.substring(prefix.length()).trim();
-            if(v.equals("null"))return null;
-            if(!valid(kind,v))throw new IOException("preferred mode invalid");
-            return v;
+            return ResourceValue.preferredModeReadback(
+                ExternalDisplayActions.run("/system/bin/cmd","display","get-user-preferred-display-mode",d));
         }
         String s=ExternalDisplayActions.run("/system/bin/wm","size","-d",d).trim();
         Matcher physical=Pattern.compile("(?m)^Physical size: ([0-9]+x[0-9]+)$").matcher(s);
@@ -114,6 +109,7 @@ final class DisplayResourceJournal {
         if(old==null){entries.put(k,new Entry(target.uniqueId(),kind,before,applied));save(entries);}
         guard.check();
         if(!same(kind,before,readValue(kind,target.id())))throw new IOException("display value changed before write");
+        guard.check(); // Revalidate the physical mode/target after the final preference read.
         write(kind,target.id(),applied);
         if(!same(kind,applied,readValue(kind,target.id())))throw new IOException("display resource readback not verified");
     }

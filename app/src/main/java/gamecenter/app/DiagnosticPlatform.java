@@ -81,13 +81,6 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     }
     Bundle diagnostics() { return new Bundle(latest); }
     @Override public boolean runRequested(){return new RunIntentStore(context).read().run();}
-    @Override public boolean prepareDisplay(CorePolicy.Snapshot expected) throws Exception {
-        if (!runRequested() || Process.myUid()!=0 || !CorePolicy.physicalModeEligible(expected)) return false;
-        var target = new SystemObservation.Hdmi(expected.hdmi().id(), expected.hdmi().uniqueId());
-        ExternalDisplayActions.requireSafe(target, expected.frontend());
-        if (!runRequested() || !ExternalDisplayActions.unchangedMode(displays, expected)) return false;
-        return hdmiMode.prepare();
-    }
     @Override public boolean restoreDisplay() throws Exception {
         boolean resources=false,vendor=false;
         try{resources=displayResources.restore();}catch(Exception ignored){}

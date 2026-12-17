@@ -310,7 +310,9 @@ final class ControlCenterView extends LinearLayout {
         String reason=valid?data.getString("reason",""):"";
         String warning=valid?data.getString("migrationNotice",""):"";
         String detail=switch(reason){
-            case "retaining actual TV mode" -> "未确认 1080p60，以上方实际输出为准。";
+            case "retaining non-4K TV mode" -> "当前不是 4K 输出，保持原样。";
+            case "4K TV has no eligible 1080p60 request" -> "未发现可用的 1080p60 模式，保持实际输出。";
+            case "retaining actual TV mode" -> "已尝试 1080p60，未确认生效。以上方实际输出为准。";
             case "requesting physical 1080p60" -> "正在请求物理 1080p60。";
             case "library launch blocked or not confirmed", "library not observed on TV" ->
                 "请先退出手机上的花生任务，再刷新。";
