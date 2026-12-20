@@ -27,7 +27,7 @@ final class DeviceStatusCard extends LinearLayout {
     private String charge="充电状态待检测", heat="温控待检测";
     private boolean expanded;
     private Consumer<Boolean> detailsAction;
-    private Runnable navigate;
+    private Runnable navigate,windowStateAction;
     private Consumer<Boolean> shownAction;
 
     DeviceStatusCard(Context c){
@@ -81,6 +81,19 @@ final class DeviceStatusCard extends LinearLayout {
     void setDetailsAction(Consumer<Boolean> action){detailsAction=action;}
     void setNavigate(Runnable action){navigate=action;}
     void setShownAction(Consumer<Boolean> action){shownAction=action;}
+    void setWindowStateAction(Runnable action){windowStateAction=action;}
+    @Override protected void onWindowVisibilityChanged(int visibility){
+        super.onWindowVisibilityChanged(visibility);
+        if(windowStateAction!=null)windowStateAction.run();
+    }
+    @Override protected void onAttachedToWindow(){
+        super.onAttachedToWindow();
+        if(windowStateAction!=null)windowStateAction.run();
+    }
+    @Override protected void onDetachedFromWindow(){
+        super.onDetachedFromWindow();
+        if(windowStateAction!=null)windowStateAction.run();
+    }
     void shown(boolean value){if(shownAction!=null)shownAction.accept(value);}
     void pageExpanded(boolean active){
         if(expanded==active)return;

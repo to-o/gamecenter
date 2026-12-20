@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
+import android.hardware.display.DisplayManager;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -15,6 +16,8 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.view.Display;
+import android.view.View;
 import com.topjohnwu.superuser.ipc.RootService;
 import gamecenter.core.MonitorAccess;
 
@@ -29,6 +32,8 @@ final class DeviceMonitor implements AutoCloseable {
     private final android.content.SharedPreferences prefs;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final PowerManager power;
+    private final DisplayManager displays;
+    private boolean displayRegistered,hasSample;
     private final PowerManager.OnThermalStatusChangedListener heat;
     private boolean pageShown=true, previousGrant;
     private boolean visible, closed, batteryRegistered, thermalRegistered, connecting, inFlight, detailsOpen, temperaturePending;
@@ -44,10 +49,16 @@ final class DeviceMonitor implements AutoCloseable {
         prefs=activity.getSharedPreferences("device_monitor",Context.MODE_PRIVATE);
         access=readAccess();
         power=activity.getSystemService(PowerManager.class);
+        displays=activity.getSystemService(DisplayManager.class);
         heat=status->{if(visible)card.thermal(status);};
         card.setMonitorAction(this::toggle);
         card.setDetailsAction(this::toggleDetails);
         card.setShownAction(this::pageShown);
+        card.setWindowStateAction(()->{
+            // Run after Android has finished transitioning the view's attachment/visibility.
+            handler.removeCallbacks(windowChanged);
+            handler.post(windowChanged);
+        });
         show(null);
     }
 
@@ -66,10 +77,36 @@ final class DeviceMonitor implements AutoCloseable {
         card.battery(percent,present&&temp>=-400&&temp<=1000?temp:Integer.MIN_VALUE,status,plugged);
     }
 
+    private final Runnable windowChanged=this::foreground;
+    private final DisplayManager.DisplayListener displayListener=new DisplayManager.DisplayListener(){
+        @Override public void onDisplayAdded(int id){foreground();}
+        @Override public void onDisplayRemoved(int id){foreground();}
+        @Override public void onDisplayChanged(int id){
+            Display d=card.getDisplay();
+            if(d==null||d.getDisplayId()==id)foreground();
+        }
+    };
+
+    private void observeDisplay(){
+        if(displays==null)return;
+        if(Build.VERSION.SDK_INT>=36){
+            try{
+                displays.registerDisplayListener(activity.getMainExecutor(),
+                    DisplayManager.EVENT_TYPE_DISPLAY_ADDED|DisplayManager.EVENT_TYPE_DISPLAY_REMOVED
+                    |DisplayManager.EVENT_TYPE_DISPLAY_CHANGED|DisplayManager.EVENT_TYPE_DISPLAY_STATE,
+                    displayListener);
+                displayRegistered=true;
+                return;
+            }catch(NoSuchMethodError ignored){/* Vendor backport without the API 36 overload. */}
+        }
+        displays.registerDisplayListener(displayListener,handler);
+        displayRegistered=true;
+    }
     void resume(){
         if(closed||visible)return;
         visible=true;
         temperaturePending=detailsOpen;
+        observeDisplay();
         try{
             IntentFilter f=new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
             Intent value=Build.VERSION.SDK_INT>=33?activity.registerReceiver(battery,f,Context.RECEIVER_NOT_EXPORTED):
@@ -86,18 +123,40 @@ final class DeviceMonitor implements AutoCloseable {
         }
         foreground();
     }
-    void windowFocusChanged(boolean focused){
-        if(focused)foreground();
-        else handler.removeCallbacks(next);
-    }
+    void windowFocusChanged(boolean focused){foreground();}
     private void pageShown(boolean shown){
         if(pageShown==shown)return;
         pageShown=shown;
         if(shown)foreground();
         else retirePageConnection();
     }
+    private boolean surfaceVisible(){
+        if(!visible||!pageShown||closed||!card.isAttachedToWindow()||!card.isShown()
+                ||card.getWindowVisibility()!=View.VISIBLE)return false;
+        Display display=card.getDisplay();
+        return display!=null&&display.isValid()&&display.getState()==Display.STATE_ON;
+    }
+    private boolean canRead(){
+        // HDMI can own gamepad focus while this existing authorized cover window is visible.
+        return surfaceVisible()&&(!connecting||previousGrant||activity.hasWindowFocus());
+    }
+    private void suspendSamples(){
+        if(inFlight){
+            request++;
+            inFlight=false;
+            temperaturePending=detailsOpen;
+        }
+        handler.removeCallbacks(next);
+        handler.removeCallbacks(sampleDeadline);
+        if(hasSample){
+            temperaturePending=detailsOpen;
+            show(null);
+            card.temperatures(null,false);
+        }
+    }
     private void foreground(){
-        if(!visible||!pageShown||closed||!activity.hasWindowFocus())return;
+        if(!visible||closed)return;
+        if(!canRead()){suspendSamples();return;}
         if(remote!=null){
             if(!handler.hasCallbacks(next))sample();
         }else if(binding==null)bind(false);
@@ -105,6 +164,8 @@ final class DeviceMonitor implements AutoCloseable {
     void pause(){
         if(!visible)return;
         visible=false;
+        handler.removeCallbacks(windowChanged);
+        if(displayRegistered){displays.unregisterDisplayListener(displayListener);displayRegistered=false;}
         card.temperatures(null,false);
         if(batteryRegistered){activity.unregisterReceiver(battery);batteryRegistered=false;}
         if(thermalRegistered){power.removeThermalStatusListener(heat);thermalRegistered=false;}
@@ -139,7 +200,7 @@ final class DeviceMonitor implements AutoCloseable {
         // A prompt is allowed only after the latch is durable, even if this Activity is destroyed.
         return prefs.edit().putString(ACCESS,next.name()).commit();
     }
-    private void show(Bundle sample){card.reading(sample,access,connecting,notice);}
+    private void show(Bundle sample){hasSample=sample!=null;card.reading(sample,access,connecting,notice);}
     private void toggle(){
         if(!visible||closed)return;
         if(access==MonitorAccess.GRANTED||binding!=null){
@@ -163,12 +224,13 @@ final class DeviceMonitor implements AutoCloseable {
         if(connecting)fail("读取权限未确认。请检查 Magisk 授权后重试。");
     };
     private final Runnable sampleDeadline=()->{
+        if(!canRead()){suspendSamples();return;}
         if(inFlight)fail("读取超时，已停止监测。");
     };
     private final Runnable next=this::sample;
 
     private void bind(boolean explicit){
-        if(!visible||!pageShown||closed||binding!=null||!activity.hasWindowFocus())return;
+        if(!surfaceVisible()||binding!=null||!activity.hasWindowFocus())return;
         synchronized(CONSENT_LOCK){
             access=readAccess();
             if(!explicit&&!access.automatic()){show(null);return;}
@@ -206,7 +268,8 @@ final class DeviceMonitor implements AutoCloseable {
         catch(RuntimeException e){fail("监测服务未启动，请检查 Root 授权。");}
     }
     private void sample(){
-        if(!visible||!pageShown||closed||!activity.hasWindowFocus()||remote==null||inFlight)return;
+        if(!canRead()){suspendSamples();return;}
+        if(remote==null||inFlight)return;
         if(readAccess()==MonitorAccess.OFF){fail("");return;}
         long token=generation,id=++request,temperatureRequest=detailsEpoch;
         boolean details=detailsOpen&&temperaturePending&&access==MonitorAccess.GRANTED;
@@ -221,7 +284,8 @@ final class DeviceMonitor implements AutoCloseable {
         }catch(android.os.RemoteException|RuntimeException e){fail("读取失败，请检查 Root 授权。");}
     }
     private void accept(long token,long id,Bundle b,boolean details,long deadline,long temperatureRequest){
-        if(!visible||!pageShown||closed||!inFlight||generation!=token||request!=id)return;
+        if(!inFlight||generation!=token||request!=id)return;
+        if(!canRead()){suspendSamples();return;}
         if(readAccess()==MonitorAccess.OFF){fail("");return;}
         inFlight=false;
         handler.removeCallbacks(sampleDeadline);

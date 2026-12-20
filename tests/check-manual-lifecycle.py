@@ -77,11 +77,25 @@ check("!explicit&&!access.automatic()" in begin and begin.index("saveAccess(Moni
 check("if(readAccess()==MonitorAccess.OFF)" in monitor and "if(connecting&&!hasSource)" in monitor
       and "if(!saveAccess(MonitorAccess.GRANTED))" in monitor and "previousGrant&&remote!=null" in monitor,
       "explicit off wins and cancelled UI reconnect can retain confirmed prior grant")
-check("hasWindowFocus()" in monitor and "if(monitor!=null)monitor.windowFocusChanged(focused);" in main
-      and "pageShown||closed" in monitor and "else retirePageConnection();" in monitor,
-      "only a visible focused monitor screen requests data")
+check("!surfaceVisible()||binding!=null||!activity.hasWindowFocus()" in begin
+      and "surfaceVisible()&&(!connecting||previousGrant||activity.hasWindowFocus())" in monitor
+      and "if(!canRead()){suspendSamples();return;}" in monitor
+      and "if(monitor!=null)monitor.windowFocusChanged(focused);" in main,
+      "initial root binding requires focus, existing grant does not")
 dashboard=(app / "java/gamecenter/app/ControlCenterView.java").read_text()
 monitor_card=(app / "java/gamecenter/app/DeviceStatusCard.java").read_text()
+check("card.getWindowVisibility()!=View.VISIBLE" in monitor and "display.getState()==Display.STATE_ON" in monitor
+      and "card.getDisplay()" in monitor and "registerDisplayListener(displayListener,handler)" in monitor
+      and "DisplayManager.EVENT_TYPE_DISPLAY_STATE" in monitor
+      and "unregisterDisplayListener(displayListener)" in monitor and "onWindowVisibilityChanged" in monitor_card
+      and "onDetachedFromWindow" in monitor_card and "else retirePageConnection();" in monitor,
+      "observe only the lit visible window's own display, stop on hide/pause")
+suspend=monitor.split("private void suspendSamples()",1)[1].split("private void foreground()",1)[0]
+check("request++" in suspend and "handler.removeCallbacks(next)" in suspend
+      and "if(hasSample){\n            temperaturePending=detailsOpen;" in suspend
+      and "handler.removeCallbacks(sampleDeadline)" in suspend and "disconnect()" not in suspend
+      and "if(!canRead()){suspendSamples();return;}" in monitor,
+      "screen off retires stale reads, never revokes access or steals focus")
 check('dashboard.libraryAvailability(blocked==null)' in main and 'open.setVisibility(connected&&canOpen&&!pending?VISIBLE:GONE)' in dashboard
       and 'start.setVisibility(!connected&&!pending?VISIBLE:GONE)' in dashboard, "one contextual TV action, gated by verified core state")
 check("monitorRow.addView(permission,action)" in monitor_card and "重新连接" in monitor_card
