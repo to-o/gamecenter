@@ -162,10 +162,8 @@ public final class MainActivity extends Activity {
         if (!s.getBoolean("hdmiKnown")) return "电视输出未确认，请检查 HDMI 并刷新";
         if (!s.containsKey("physicalHdmi")) return "请连接物理 HDMI；不使用投屏或虚拟输出";
         return switch (s.getString("frontend","")) {
-            case "LIBRARY" -> "检测到花生游戏库已在电视前台，无需重复打开";
-            case "GAME" -> "电视有游戏正在运行，不打扰";
+            case "LIBRARY", "GAME", "EMPTY" -> ("READY".equals(state) || "GAMING".equals(state) || "DEGRADED".equals(state)) ? null : "尚未就绪，请等待或刷新";
             case "OTHER" -> "电视被其他应用占用，请退出该应用";
-            case "EMPTY" -> "READY".equals(state) ? null : "尚未就绪，请等待或刷新";
             default -> "电视前台未确认，请刷新状态";
         };
     }
@@ -176,11 +174,13 @@ public final class MainActivity extends Activity {
     }
 
     private static String libraryReceipt(Bundle s) {
+        if ("library launch blocked or not confirmed".equals(s.getString("reason","")))
+            return "未能确认花生投放或取得焦点；现有游戏没有被强退。";
         return switch (s.getString("frontend","")) {
             case "LIBRARY" -> "已检测到花生游戏库在电视前台；是否铺满以电视画面为准。";
-            case "GAME" -> "检测到花生游戏在电视前台，不打扰。";
+            case "GAME" -> "已检测到游戏在电视前台。";
             case "OTHER" -> "电视被其他应用占用，未确认打开花生。请退出该应用后刷新。";
-            case "EMPTY" -> "未确认在电视打开花生。若手机已有花生任务，请自然退出后再刷新。";
+            case "EMPTY" -> "未确认花生已投到电视；请刷新后重试，不必退出花生。";
             default -> "未确认电视前台。请检查 HDMI 连接并刷新状态。";
         };
     }
@@ -236,7 +236,7 @@ public final class MainActivity extends Activity {
         if (!passive) {
             output.setText(switch(request) {
                 case START -> "正在启动核心并检测电视…";
-                case OPEN_LIBRARY -> "正在核对电视与花生任务…";
+                case OPEN_LIBRARY -> "正在将花生送到电视…";
                 default -> "正在核对设备状态…";
             });
             renderButtons();

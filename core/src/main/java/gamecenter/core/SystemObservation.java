@@ -86,11 +86,6 @@ public final class SystemObservation {
         return CorePolicy.Frontend.OTHER;
     }
 
-    /** Never re-deliver an intent to a singleTask library or revive a suspended game. */
-    public static boolean mayOpenLibrary(String dump, int target) {
-        return frontend(dump, target) == CorePolicy.Frontend.EMPTY && !dump.contains(PACKAGE + "/");
-    }
-
     /** Restore on an empty TV or in a library-only stack; never over a hidden game or foreign task. */
     public static boolean safePhysicalModeTarget(String dump, int target, CorePolicy.Frontend expected) {
         if (frontend(dump, target) != expected || dump.contains(GAME)) return false;

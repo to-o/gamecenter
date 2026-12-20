@@ -86,10 +86,29 @@ public final class CoreTests {
         check(SystemObservation.frontend(header,6)==Frontend.UNKNOWN,"truncated empty section rejected");
         check(SystemObservation.frontend(cover+tail,6)==Frontend.UNKNOWN,"missing external section rejected");
         check(SystemObservation.frontend(header+"  * Task{unresolved}\n"+tail,6)==Frontend.UNKNOWN,"unresolved task not empty");
-        check(SystemObservation.mayOpenLibrary(empty,6),"explicit launch possible on empty TV");
-        check(!SystemObservation.mayOpenLibrary(cover+stack+header+tail,6),"never move singleTask from cover");
-        check(!SystemObservation.mayOpenLibrary(cover+stack.replace(library,game)+header+tail,6),"game on another screen blocks launch");
-        check(!SystemObservation.mayOpenLibrary(libraryDump,6),"never start over foreground");
+        String owned="RootTask id=874 bounds=[0,0][748,720] displayId=1 userId=0\n"
+            +" configuration={1.0 ?mcc0mnc}\n"
+            +"  taskId=874: "+library+" bounds=[0,0][748,720] userId=0 visible=false topActivity=ComponentInfo{"+library+"}\n";
+        String unrelated=owned.replace("874","3").replace(SystemObservation.PACKAGE,"com.android.systemui");
+        check(TvHandoff.plan(unrelated,6,Frontend.EMPTY).op()==TvHandoff.Operation.LAUNCH,"cold start without Peanuts task");
+        check(TvHandoff.plan(owned,6,Frontend.EMPTY).equals(new TvHandoff.Plan(TvHandoff.Operation.MOVE,874,874,1)),"existing cover root moved even if not visible");
+        check(TvHandoff.plan(owned.replace("displayId=1","displayId=6"),6,Frontend.LIBRARY).op()==TvHandoff.Operation.FOCUS,"already on TV: refocus");
+        check(TvHandoff.plan(owned,6,Frontend.OTHER).op()==TvHandoff.Operation.BLOCK,"never displace a foreign app");
+        check(TvHandoff.plan(owned.replace("userId=0","userId=10"),6,Frontend.EMPTY).op()==TvHandoff.Operation.BLOCK,"foreign user task protected");
+        check(TvHandoff.plan(owned+unrelated.substring(unrelated.indexOf("  taskId")),6,Frontend.EMPTY).op()==TvHandoff.Operation.BLOCK,"mixed root never moved");
+        check(TvHandoff.plan(owned+owned.replace("874","875"),6,Frontend.EMPTY).op()==TvHandoff.Operation.BLOCK,"ambiguous roots protected");
+        check(TvHandoff.plan(owned+owned.replace("874","875").replace("ComponentInfo{"+library,"ComponentInfo{"+game),6,Frontend.EMPTY).root()==875,"current game preferred over old library");
+        String tvLibrary=owned.replace("displayId=1","displayId=6");
+        String coverGame=owned.replace("874","875").replace("ComponentInfo{"+library,"ComponentInfo{"+game);
+        check(TvHandoff.plan(tvLibrary+coverGame,6,Frontend.LIBRARY).equals(new TvHandoff.Plan(TvHandoff.Operation.MOVE,875,875,1)),"running game may replace own library on HDMI");
+        check(TvHandoff.plan(tvLibrary+coverGame,6,Frontend.OTHER).op()==TvHandoff.Operation.BLOCK,"running game must not replace other HDMI app");
+        String focusDump="  FocusedDisplayId: 6\n  FocusedWindows:\n    displayId=6, name='abc "+library+"'\n";
+        check(TvHandoff.focused(focusDump,6),"global input display and Peanuts window agree");
+        check(!TvHandoff.focused(focusDump.replace("FocusedDisplayId: 6","FocusedDisplayId: 1"),6),"per-display window alone is not global focus");
+        check(!TvHandoff.focused(focusDump.replace(library,"other.pkg/.Main"),6),"HDMI focus alone is not gamepad ownership");
+        check(TvHandoff.plan(owned,1,Frontend.EMPTY).op()==TvHandoff.Operation.BLOCK,"never target physical cover");
+        check(TvHandoff.plan("bogus",6,Frontend.EMPTY).op()==TvHandoff.Operation.BLOCK,"unrecognized inventory is not empty");
+
         check(SystemObservation.safePhysicalModeTarget(empty,6,Frontend.EMPTY),"empty physical target");
         check(SystemObservation.safePhysicalModeTarget(libraryDump,6,Frontend.LIBRARY),"library only cleanup");
         check(!SystemObservation.safePhysicalModeTarget(libraryDump,6,Frontend.EMPTY),"changed foreground blocked");

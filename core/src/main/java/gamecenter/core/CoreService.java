@@ -85,20 +85,20 @@ public final class CoreService implements AutoCloseable {
     }
     /** User action only. Revalidate identity, never auto-repeat a singleTask launch. */
     private void openLibrary(long expectedGeneration) {
-        if (!active || closed || status.state() != State.READY || generation != expectedGeneration || hdmi.identity == null
+        if (!active || closed || (status.state() != State.READY && status.state()!=State.GAMING && status.state()!=State.DEGRADED) || generation != expectedGeneration || hdmi.identity == null
                 || hdmi.libraryReads != 0 || hdmi.retry != null || !platform.runRequested())
             throw new IllegalStateException("wait for current HDMI session");
         Snapshot s;
         try { s = platform.observe(); }
         catch (Exception e) { throw new IllegalStateException("HDMI check failed", e); }
         if (!s.available() || !hdmi.identity.equals(s.hdmi().sessionKey())
-                || s.frontend() != Frontend.EMPTY || !platform.runRequested()) {
+                || !TvHandoff.eligible(s.frontend()) || !platform.runRequested()) {
             set(State.DEGRADED, "TV unavailable or already occupied", s, Action.NONE, 0);
             return;
         }
         hdmi.libraryReads = 1;
         hdmi.modeDone = true;
-        set(State.CONFIGURING, "opening Peanuts library", s, Action.OPEN_LIBRARY, 1);
+        set(State.CONFIGURING, "sending Peanuts to TV", s, Action.OPEN_LIBRARY, 1);
         try { platform.perform(Action.OPEN_LIBRARY, s); }
         catch (Exception e) {
             hdmi.libraryReads = 0;

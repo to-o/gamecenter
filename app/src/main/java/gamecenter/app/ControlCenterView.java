@@ -299,7 +299,7 @@ final class ControlCenterView extends LinearLayout {
         set(tvNote, switch(front){
             case "EMPTY" -> canOpen?"电视空闲，可以打开花生。":"电视已检测到，等待核心就绪。";
             case "LIBRARY" -> "花生游戏库在电视前台。是否铺满以电视为准。";
-            case "GAME" -> "花生正在运行，不打扰。";
+            case "GAME" -> "游戏在电视上，可点按钮把焦点交回电视。";
             case "OTHER" -> "电视已有应用，请退出后在手机外屏操作。";
             case "UNKNOWN" -> "前台未确认，暂不启动花生。";
             default -> mismatch?"先在诊断与恢复中重启服务。":
@@ -315,7 +315,7 @@ final class ControlCenterView extends LinearLayout {
             case "retaining actual TV mode" -> "已尝试 1080p60，未确认生效。以上方实际输出为准。";
             case "requesting physical 1080p60" -> "正在请求物理 1080p60。";
             case "library launch blocked or not confirmed", "library not observed on TV" ->
-                "请先退出手机上的花生任务，再刷新。";
+                "未确认花生已投到电视，请刷新后重试。";
             case "display cleanup incomplete; reconnect TV or exit game and retry stop" ->
                 "恢复未完成：接回原电视、退出游戏，再点停止。";
             case "HDMI discovery uncertain", "observation failed" -> "请检查 HDMI 连接后刷新。";

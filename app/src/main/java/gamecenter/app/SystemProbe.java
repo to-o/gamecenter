@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 final class SystemProbe {
     enum Query {
         DISPLAY(new String[]{"display"}),
+        INPUT(new String[]{"input"}),
         ACTIVITY(new String[]{"activity","activities"});
         final String[] args;
         Query(String[] args) { this.args = args; }

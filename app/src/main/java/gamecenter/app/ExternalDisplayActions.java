@@ -4,6 +4,7 @@ import android.os.Process;
 import android.hardware.display.DisplayManager;
 import android.view.Display;
 import gamecenter.core.CorePolicy;
+import gamecenter.core.TvHandoff;
 import gamecenter.core.SystemObservation;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -80,22 +81,48 @@ final class ExternalDisplayActions {
         } finally { p.destroyForcibly(); }
     }
 
-    /** The exported library is the only launch target. No key injection or task moves. */
+    /** Explicit only. Cold launch, move an existing root, or refocus its leaf; never restart an activity. */
     static void openLibrary(CorePolicy.Snapshot expected, java.util.function.BooleanSupplier running) throws Exception {
-        if (Process.myUid() != 0 || !expected.available() || expected.frontend() != CorePolicy.Frontend.EMPTY)
-            throw new SecurityException("empty, unlocked TV required");
-        int id = expected.hdmi().id();
-        var target = new SystemObservation.Hdmi(id, expected.hdmi().uniqueId());
-        var identity = new SystemObservation.Displays(true, target);
-        for (int i = 0; i < 2; i++) {
-            if (!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
-                    || !SystemObservation.mayOpenLibrary(SystemProbe.read(SystemProbe.Query.ACTIVITY), id)
-                    || !gameProcessAbsent() || !running.getAsBoolean())
-                throw new IllegalStateException("TV changed, existing task or game protected");
+        if (Process.myUid()!=0 || !expected.available() || !TvHandoff.eligible(expected.frontend()))
+            throw new SecurityException("unlocked physical TV required");
+        int id=expected.hdmi().id();
+        var identity=new SystemObservation.Displays(true,new SystemObservation.Hdmi(id,expected.hdmi().uniqueId()));
+        TvHandoff.Plan previous=null;
+        for(int i=0;i<2;i++){
+            var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),id);
+            var plan=TvHandoff.plan(run("/system/bin/am","stack","list"),id,front);
+            if(plan.op()==TvHandoff.Operation.BLOCK || (previous!=null && !previous.equals(plan))
+                    || !identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
+                    || !running.getAsBoolean())
+                throw new IllegalStateException("TV or task changed");
+            previous=plan;
         }
-        run("/system/bin/am", "start", "-W", "--user", "0", "--display", Integer.toString(id),
-            "--windowingMode", "1", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
-            "-n", SystemObservation.LIBRARY);
+        switch(previous.op()){
+            case MOVE, FOCUS -> {
+                if(previous.op()==TvHandoff.Operation.MOVE)
+                    run("/system/bin/am","display","move-stack",Integer.toString(previous.root()),Integer.toString(id));
+                boolean acquired=false,focused=false;
+                for(int n=0;n<6 && !acquired;n++){
+                    if(n!=0)Thread.sleep(180);
+                    if(!running.getAsBoolean() || !identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY))))
+                        throw new IllegalStateException("HDMI disappeared");
+                    var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),id);
+                    var now=TvHandoff.plan(run("/system/bin/am","stack","list"),id,front);
+                    if(now.op()!=TvHandoff.Operation.FOCUS || now.root()!=previous.root() || now.leaf()!=previous.leaf())continue;
+                    // Only focus the verified task on this physical output; never move another display's windows.
+                    if(!focused){
+                        run("/system/bin/am","task","focus",Integer.toString(previous.leaf()));
+                        focused=true;
+                    }
+                    acquired=(front==CorePolicy.Frontend.GAME || front==CorePolicy.Frontend.LIBRARY)
+                        && TvHandoff.focused(SystemProbe.read(SystemProbe.Query.INPUT),id);
+                }
+                if(!acquired)throw new IllegalStateException("HDMI task and input focus not observed");
+            }
+            case LAUNCH -> run("/system/bin/am","start","-W","--user","0","--display",Integer.toString(id),
+                "--windowingMode", "1","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-n",SystemObservation.LIBRARY);
+            default -> throw new IllegalStateException("handoff blocked");
+        }
     }
     static String run(String... args) throws Exception {
         String[] command=new String[args.length+2];
