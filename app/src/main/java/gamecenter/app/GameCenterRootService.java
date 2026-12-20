@@ -78,7 +78,7 @@ public final class GameCenterRootService extends RootService {
             if (command == CoreService.Command.START && !new RunIntentStore(this).read().run()) {
                 command = CoreService.Command.STOP;
             }
-            boolean mutating=command!=CoreService.Command.STATUS;
+            boolean mutating=command!=CoreService.Command.STATUS && command!=CoreService.Command.READ_TV_FOCUS;
             long id=0;
             CoreService.Ticket ticket=null;
             if(mutating){
@@ -88,6 +88,8 @@ public final class GameCenterRootService extends RootService {
                 id=taskSequence.incrementAndGet();lastTask=new Task(id,"QUEUED_OR_RUNNING");
                 if(command==CoreService.Command.STOP)foreground.close();
                 ticket=track(core.submit(command,expectedGeneration),id,command);
+            }else if(command==CoreService.Command.READ_TV_FOCUS){
+                ticket=core.submit(command,expectedGeneration);
             }else if(refresh&&!mutationInFlight.get()){
                 core.onObservationChanged();
                 ticket=core.submit(command);
@@ -103,6 +105,9 @@ public final class GameCenterRootService extends RootService {
             b.putString("state", state.state().name());
             b.putString("reason", state.reason());
             b.putString("pending", state.pending().name());
+            var observation=state.observation();
+            b.putString("tvFocus",observation==null?"UNKNOWN":observation.focus().name());
+            b.putString("frontend",observation==null?"UNKNOWN":observation.frontend().name());
             if(state.observation()==null) {
                 b.putBoolean("hdmiKnown",false);
                 b.remove("physicalHdmi");
@@ -132,6 +137,8 @@ public final class GameCenterRootService extends RootService {
                 case "START" -> query(CoreService.Command.START);
                 case "STOP" -> query(CoreService.Command.STOP);
                 case "OPEN_LIBRARY" -> query(CoreService.Command.OPEN_LIBRARY,true,expectedGeneration);
+                case "RETURN_FOCUS" -> query(CoreService.Command.RETURN_FOCUS,true,expectedGeneration);
+                case "READ_TV_FOCUS" -> query(CoreService.Command.READ_TV_FOCUS,false,expectedGeneration);
                 default -> throw new IllegalArgumentException("unsupported operation");
             };
         }

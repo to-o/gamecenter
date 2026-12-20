@@ -82,7 +82,7 @@ final class ExternalDisplayActions {
     }
 
     /** Explicit only. Cold launch, move an existing root, or refocus its leaf; never restart an activity. */
-    static void openLibrary(CorePolicy.Snapshot expected, java.util.function.BooleanSupplier running) throws Exception {
+    static void openLibrary(CorePolicy.Snapshot expected, boolean focusOnly, java.util.function.BooleanSupplier running) throws Exception {
         if (Process.myUid()!=0 || !expected.available() || !TvHandoff.eligible(expected.frontend()))
             throw new SecurityException("unlocked physical TV required");
         int id=expected.hdmi().id();
@@ -91,38 +91,42 @@ final class ExternalDisplayActions {
         for(int i=0;i<2;i++){
             var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),id);
             var plan=TvHandoff.plan(run("/system/bin/am","stack","list"),id,front);
-            if(plan.op()==TvHandoff.Operation.BLOCK || (previous!=null && !previous.equals(plan))
+            if(plan.op()==TvHandoff.Operation.BLOCK || (focusOnly && plan.op()!=TvHandoff.Operation.FOCUS) || (previous!=null && !previous.equals(plan))
                     || !identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
                     || !running.getAsBoolean())
                 throw new IllegalStateException("TV or task changed");
             previous=plan;
         }
-        switch(previous.op()){
-            case MOVE, FOCUS -> {
-                if(previous.op()==TvHandoff.Operation.MOVE)
-                    run("/system/bin/am","display","move-stack",Integer.toString(previous.root()),Integer.toString(id));
-                boolean acquired=false,focused=false;
-                for(int n=0;n<6 && !acquired;n++){
-                    if(n!=0)Thread.sleep(180);
-                    if(!running.getAsBoolean() || !identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY))))
-                        throw new IllegalStateException("HDMI disappeared");
-                    var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),id);
-                    var now=TvHandoff.plan(run("/system/bin/am","stack","list"),id,front);
-                    if(now.op()!=TvHandoff.Operation.FOCUS || now.root()!=previous.root() || now.leaf()!=previous.leaf())continue;
-                    // Only focus the verified task on this physical output; never move another display's windows.
-                    if(!focused){
-                        run("/system/bin/am","task","focus",Integer.toString(previous.leaf()));
-                        focused=true;
-                    }
-                    acquired=(front==CorePolicy.Frontend.GAME || front==CorePolicy.Frontend.LIBRARY)
-                        && TvHandoff.focused(SystemProbe.read(SystemProbe.Query.INPUT),id);
-                }
-                if(!acquired)throw new IllegalStateException("HDMI task and input focus not observed");
-            }
-            case LAUNCH -> run("/system/bin/am","start","-W","--user","0","--display",Integer.toString(id),
+        if(previous.op()==TvHandoff.Operation.MOVE)
+            run("/system/bin/am","display","move-stack",Integer.toString(previous.root()),Integer.toString(id));
+        else if(previous.op()==TvHandoff.Operation.LAUNCH)
+            run("/system/bin/am","start","-W","--user","0","--display",Integer.toString(id),
                 "--windowingMode", "1","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-n",SystemObservation.LIBRARY);
-            default -> throw new IllegalStateException("handoff blocked");
-        }
+        TvHandoff.verify(previous,new TvHandoff.Verification(){
+            private void requireTarget() throws Exception{
+                if(!running.getAsBoolean()||!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY))))
+                    throw new IllegalStateException("HDMI or user state changed");
+            }
+            public TvHandoff.Proof read() throws Exception{
+                requireTarget();
+                var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),id);
+                var now=TvHandoff.plan(run("/system/bin/am","stack","list"),id,front);
+                var focus=TvHandoff.onTv(front)?TvHandoff.focus(SystemProbe.read(SystemProbe.Query.INPUT),id):TvHandoff.Focus.UNKNOWN;
+                requireTarget();
+                return new TvHandoff.Proof(front,now,focus);
+            }
+            public void focus(TvHandoff.Plan expectedTask) throws Exception{
+                // Read and write belong to the one user-initiated operation, with no deferred retry of the write.
+                // Recheck foreground and ownership immediately before writing. Never promote a replaced leaf.
+                var latest=read();
+                if(!TvHandoff.onTv(latest.front()) || latest.plan().op()!=TvHandoff.Operation.FOCUS
+                        || !latest.plan().equals(expectedTask) || latest.focus()==TvHandoff.Focus.UNKNOWN)
+                    throw new IllegalStateException("TV focus target changed before handoff");
+                if(latest.focus()!=TvHandoff.Focus.TV)
+                    run("/system/bin/am","task","focus",Integer.toString(expectedTask.leaf()));
+            }
+            public void waitForRead() throws InterruptedException{Thread.sleep(180);}
+        });
     }
     static String run(String... args) throws Exception {
         String[] command=new String[args.length+2];

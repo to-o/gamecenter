@@ -58,16 +58,70 @@ public final class TvHandoff {
                 && !(selected.game && front==CorePolicy.Frontend.LIBRARY))return BLOCK;
         return new Plan(selected.display==target?Operation.FOCUS:Operation.MOVE,selected.id,selected.leaf,selected.display);
     }
-    public static boolean focused(String input,int id) {
-        boolean global=false,inWindows=false,owner=false;
+    public enum Focus { TV, ELSEWHERE, UNKNOWN }
+    private static final Pattern GLOBAL=Pattern.compile("^FocusedDisplayId:\\s*(\\d+)$");
+    private static final Pattern WINDOW=Pattern.compile("^displayId=(\\d+),\\s*name='([^']+)'(?:\\s.*)?$");
+    private static final Pattern OWNER=Pattern.compile("^(?:[0-9a-fA-F]+\\s+)?"+Pattern.quote(PREFIX)+"[^\\s']+(?:\\s.*)?$");
+    public static Focus focus(String input,int target){
+        if(input==null||target<=1)return Focus.UNKNOWN;
+        int global=-1;boolean section=false,foundWindows=false;
+        String window=null;java.util.Set<Integer> windowDisplays=new java.util.HashSet<>();
         for(String raw:input.split("\\R")){
             String line=raw.trim();
-            if(line.startsWith("FocusedDisplayId:"))global=line.equals("FocusedDisplayId: "+id);
-            if(line.equals("FocusedWindows:")){inWindows=true;continue;}
-            if(inWindows && !line.startsWith("displayId="))inWindows=false;
-            if(inWindows && line.startsWith("displayId="+id+", name='")
-                    && line.contains(" "+PREFIX))owner=true;
+            if(line.startsWith("FocusedDisplayId:")){
+                Matcher m=GLOBAL.matcher(line);
+                if(!m.matches()||global!=-1)return Focus.UNKNOWN;
+                try{global=Integer.parseInt(m.group(1));}catch(NumberFormatException e){return Focus.UNKNOWN;}
+            }
+            if(line.equals("FocusedWindows:")){if(foundWindows)return Focus.UNKNOWN;foundWindows=section=true;continue;}
+            if(section&&!line.startsWith("displayId=")){section=false;continue;}
+            if(section){
+                Matcher w=WINDOW.matcher(line);
+                if(!w.matches())return Focus.UNKNOWN;
+                int display;try{display=Integer.parseInt(w.group(1));}catch(NumberFormatException e){return Focus.UNKNOWN;}
+                if(w.group(2).isBlank()||!windowDisplays.add(display))return Focus.UNKNOWN;
+                if(display==target){
+                    if(window!=null)return Focus.UNKNOWN;
+                    window=w.group(2);
+                }
+            }
         }
-        return global && owner;
+        if(global<0||!foundWindows)return Focus.UNKNOWN;
+        if(global!=target)return windowDisplays.contains(global)?Focus.ELSEWHERE:Focus.UNKNOWN;
+        // Keyguard, overlay or absent focus is not a verified target window. Never steal it.
+        return window!=null&&OWNER.matcher(window).matches()?Focus.TV:Focus.UNKNOWN;
+    }
+    public static boolean focused(String input,int target){return focus(input,target)==Focus.TV;}
+    public static boolean onTv(CorePolicy.Frontend f){return f==CorePolicy.Frontend.LIBRARY||f==CorePolicy.Frontend.GAME;}
+    /** Readbacks include a fresh, stable physical HDMI identity, current foreground, owned task and input. */
+    public record Proof(CorePolicy.Frontend front,Plan plan,Focus focus){}
+    public interface Verification {
+        Proof read() throws Exception;
+        void focus(Plan expected) throws Exception;
+        void waitForRead() throws Exception;
+    }
+    public static void verify(Plan original,Verification v) throws Exception {
+        if(original.op()==Operation.BLOCK)throw new IllegalStateException("handoff blocked");
+        Plan pinned=original.op()==Operation.LAUNCH?null:original;
+        boolean sent=false;
+        for(int n=0;n<5;n++){
+            if(n!=0)v.waitForRead();
+            Proof evidence=v.read();
+            if(evidence.front()==CorePolicy.Frontend.OTHER)throw new IllegalStateException("TV occupied");
+            if(!onTv(evidence.front())||evidence.plan().op()!=Operation.FOCUS)continue;
+            Plan current=evidence.plan();
+            if(pinned!=null&&(current.root()!=pinned.root()||current.leaf()!=pinned.leaf()))
+                throw new IllegalStateException("Peanuts task replaced");
+            pinned=current;
+            if(evidence.focus()==Focus.TV)return;
+            if(!sent&&evidence.focus()==Focus.ELSEWHERE){v.focus(current);sent=true;}
+        }
+        throw new IllegalStateException("HDMI task or input focus not verified");
+    }
+    public enum HomeAction { OPEN, RETURN, CHECK, NONE }
+    public static HomeAction home(CorePolicy.Frontend f,Focus focus){
+        if(f==CorePolicy.Frontend.EMPTY)return HomeAction.OPEN;
+        if(!onTv(f))return HomeAction.NONE;
+        return switch(focus){case TV -> HomeAction.NONE;case ELSEWHERE -> HomeAction.RETURN;case UNKNOWN -> HomeAction.CHECK;};
     }
 }

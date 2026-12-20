@@ -28,11 +28,11 @@ public final class MainActivity extends Activity {
     private ControlCenterView dashboard;
     private DeviceMonitor monitor;
     private Button connect, refresh, stop, library, restart;
-    private enum Request { START, STATUS, CACHED, OPEN_LIBRARY }
+    private enum Request { START, STATUS, CACHED, FOCUS_READ, OPEN_LIBRARY, RETURN_FOCUS }
     private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean visible, cacheInFlight;
     private Bundle lastSnapshot;
-    private boolean statusDirty,compatible,awaitingLibrary;
+    private boolean statusDirty,compatible,awaitingLibrary,focusReadPending;
     private final Runnable refreshEvent=()->{
         if(!visible||destroyed||remote==null||!compatible)return;
         if(busy||restartPending||cacheInFlight){statusDirty=true;return;}
@@ -119,7 +119,9 @@ public final class MainActivity extends Activity {
         monitor=new DeviceMonitor(this,dashboard.deviceStatus());
         connect = dashboard.action("start", "启动电视模式", v -> connect());
         refresh = dashboard.action("refresh", "刷新状态", v -> query(Request.STATUS));
-        library = dashboard.action("library", "在电视打开花生", v -> query(Request.OPEN_LIBRARY));
+        library = dashboard.action("library", "在电视打开花生", v -> query(switch(homeAction(lastSnapshot)){
+            case OPEN -> Request.OPEN_LIBRARY; case RETURN -> Request.RETURN_FOCUS; default -> Request.FOCUS_READ;
+        }));
         restart = dashboard.action("restart", "重启核心", v -> stopForRestart(true));
         stop = dashboard.action("stop", "停止并恢复输出", v -> stop());
         output = dashboard.message();
@@ -140,13 +142,19 @@ public final class MainActivity extends Activity {
         connect.setEnabled(!requested && !busy && !restartPending);
         refresh.setEnabled(remote != null && !busy && !restartPending);
         String blocked = libraryBlockedBy();
+        library.setText(switch(homeAction(lastSnapshot)){
+            case RETURN -> "手柄切回电视";
+            case CHECK, NONE -> "确认手柄焦点";
+            default -> "在电视打开花生";
+        });
         library.setEnabled(blocked==null);
         library.setStateDescription(blocked);
         dashboard.libraryAvailability(blocked==null);
         restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0);
         stop.setEnabled(!busy && !restartPending);
         dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), confirmedStopped);
-        if(remote==null){lastSnapshot=null;awaitingLibrary=false;}
+        if(remote==null){lastSnapshot=null;awaitingLibrary=false;focusReadPending=false;}
+        drainFocusRead();
     }
     private String libraryBlockedBy() {
         if (busy || restartPending || awaitingLibrary) return "正在处理上一项操作";
@@ -174,15 +182,27 @@ public final class MainActivity extends Activity {
     }
 
     private static String libraryReceipt(Bundle s) {
-        if ("library launch blocked or not confirmed".equals(s.getString("reason","")))
-            return "未能确认花生投放或取得焦点；现有游戏没有被强退。";
-        return switch (s.getString("frontend","")) {
-            case "LIBRARY" -> "已检测到花生游戏库在电视前台；是否铺满以电视画面为准。";
-            case "GAME" -> "已检测到游戏在电视前台。";
-            case "OTHER" -> "电视被其他应用占用，未确认打开花生。请退出该应用后刷新。";
-            case "EMPTY" -> "未确认花生已投到电视；请刷新后重试，不必退出花生。";
-            default -> "未确认电视前台。请检查 HDMI 连接并刷新状态。";
+        String front=s.getString("frontend","UNKNOWN");
+        if("LIBRARY".equals(front)||"GAME".equals(front)){
+            String picture="GAME".equals(front)?"游戏在电视前台。":"花生游戏库在电视前台。";
+            return picture+focusLabel(s)+"；是否铺满以电视画面为准。";
+        }
+        return switch(front){
+            case "OTHER" -> "电视被其他应用占用，未确认打开花生。";
+            case "EMPTY" -> "未确认花生已在电视前台，未确认手柄焦点。";
+            default -> "未确认电视前台或手柄焦点，请检查 HDMI 并刷新。";
         };
+    }
+    static String focusLabel(Bundle s){return switch(s.getString("tvFocus","UNKNOWN")){
+        case "TV" -> "手柄焦点：电视上的花生";
+        case "ELSEWHERE" -> "手柄焦点：其他屏幕";
+        default -> "手柄焦点：未确认";
+    };}
+    static gamecenter.core.TvHandoff.HomeAction homeAction(Bundle s){
+        if(s==null)return gamecenter.core.TvHandoff.HomeAction.NONE;
+        try{return gamecenter.core.TvHandoff.home(gamecenter.core.CorePolicy.Frontend.valueOf(s.getString("frontend","UNKNOWN")),
+            gamecenter.core.TvHandoff.Focus.valueOf(s.getString("tvFocus","UNKNOWN")));}
+        catch(IllegalArgumentException e){return gamecenter.core.TvHandoff.HomeAction.NONE;}
     }
 
     private boolean persist(boolean run) {
@@ -229,7 +249,7 @@ public final class MainActivity extends Activity {
     private void query(Request request) {
         IRootControl service = remote;
         long targetGeneration=lastSnapshot==null?-1:lastSnapshot.getLong("generation",-1);
-        boolean passive=request==Request.CACHED;
+        boolean passive=request==Request.CACHED||request==Request.FOCUS_READ;
         if (service == null || busy || (!compatible&&request!=Request.STATUS) || (passive&&cacheInFlight)) return;
         if(passive)cacheInFlight=true;else busy=true;
         long attempt = generation;
@@ -237,6 +257,7 @@ public final class MainActivity extends Activity {
             output.setText(switch(request) {
                 case START -> "正在启动核心并检测电视…";
                 case OPEN_LIBRARY -> "正在将花生送到电视…";
+                case RETURN_FOCUS -> "正在核对电视并切回手柄焦点…";
                 default -> "正在核对设备状态…";
             });
             renderButtons();
@@ -247,6 +268,8 @@ public final class MainActivity extends Activity {
                 received = switch(request) {
                     case STATUS -> service.getStatus(compatible);
                     case CACHED -> service.getStatus(false);
+                    case FOCUS_READ -> service.execute("READ_TV_FOCUS",targetGeneration);
+                    case RETURN_FOCUS -> service.execute("RETURN_FOCUS",targetGeneration);
                     case OPEN_LIBRARY -> service.execute("OPEN_LIBRARY",targetGeneration);
                     default -> service.execute(request.name(),-1);
                 };
@@ -260,9 +283,12 @@ public final class MainActivity extends Activity {
                 }
                 if(!passive)busy=false;
                 if(result==null || result.containsKey("error")){
+                    if(request==Request.FOCUS_READ && lastSnapshot!=null){
+                        lastSnapshot.putString("tvFocus","UNKNOWN");dashboard.snapshot(lastSnapshot);
+                    }
                     if (!passive) {
                         String taskState=result==null?"":result.getString("taskState","");
-                        if(request==Request.OPEN_LIBRARY)awaitingLibrary="RUNNING_UNCONFIRMED".equals(taskState);
+                        if(request==Request.OPEN_LIBRARY||request==Request.RETURN_FOCUS)awaitingLibrary="RUNNING_UNCONFIRMED".equals(taskState);
                         output.setText(switch(taskState) {
                             case "CANCELLED_BEFORE_START" -> "操作尚未执行，已取消。";
                             case "RUNNING_UNCONFIRMED" -> "操作可能还在运行。先刷新状态，不要重复点击。";
@@ -281,7 +307,7 @@ public final class MainActivity extends Activity {
                     else if(restartingPid>0 && pid>0) {
                         output.setText(pid!=restartingPid?"已确认换为新的核心进程。":"未确认更换核心进程，请刷新状态。");
                         restartingPid=-1;
-                    } else if (request==Request.OPEN_LIBRARY || awaitingLibrary) {
+                    } else if (request==Request.OPEN_LIBRARY || request==Request.RETURN_FOCUS || awaitingLibrary) {
                         awaitingLibrary=libraryPending(result);
                         if(!awaitingLibrary)output.setText(libraryReceipt(result));
                         else if(!passive)output.setText("正在回读电视前台，请稍候。");
@@ -391,6 +417,15 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
         if(monitor!=null)monitor.windowFocusChanged(focused);
+        if(focused && visible && compatible && lastSnapshot!=null && lastSnapshot.containsKey("physicalHdmi")
+                && ("GAME".equals(lastSnapshot.getString("frontend"))||"LIBRARY".equals(lastSnapshot.getString("frontend")))){
+            focusReadPending=true;
+            drainFocusRead();
+        }
+    }
+    private void drainFocusRead(){
+        if(!focusReadPending||!visible||destroyed||remote==null||!compatible||busy||restartPending||awaitingLibrary||cacheInFlight)return;
+        focusReadPending=false;query(Request.FOCUS_READ);
     }
     @Override public void onBackPressed(){
         if(dashboard!=null&&dashboard.back())return;
@@ -403,7 +438,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause(){
         monitor.pause();
-        visible=false;statusDirty=false;uiHandler.removeCallbacks(refreshEvent);
+        visible=false;statusDirty=false;focusReadPending=false;uiHandler.removeCallbacks(refreshEvent);
         if(remote!=null)listen(remote,false);
         super.onPause();
     }

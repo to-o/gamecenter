@@ -103,6 +103,74 @@ public final class CoreTests {
         check(TvHandoff.plan(tvLibrary+coverGame,6,Frontend.LIBRARY).equals(new TvHandoff.Plan(TvHandoff.Operation.MOVE,875,875,1)),"running game may replace own library on HDMI");
         check(TvHandoff.plan(tvLibrary+coverGame,6,Frontend.OTHER).op()==TvHandoff.Operation.BLOCK,"running game must not replace other HDMI app");
         String focusDump="  FocusedDisplayId: 6\n  FocusedWindows:\n    displayId=6, name='abc "+library+"'\n";
+
+        var otherDisplay=focusDump.replace("FocusedDisplayId: 6","FocusedDisplayId: 1")+
+            "    displayId=1, name='abcd cover.launcher/.Main'\n";
+        check(TvHandoff.focus(otherDisplay,6)==TvHandoff.Focus.ELSEWHERE,"cover holds global focus despite HDMI-local game window");
+        check(TvHandoff.focus(focusDump.replace(library,"abc "+library),6)==TvHandoff.Focus.UNKNOWN,"substring owner is not proof");
+        check(TvHandoff.focus(focusDump.replace("FocusedWindows:","MissingWindows:"),6)==TvHandoff.Focus.UNKNOWN,"missing input proof is unknown");
+        check(TvHandoff.focus(focusDump.replace("FocusedDisplayId: 6","FocusedDisplayId: 9999999999999999999"),6)==TvHandoff.Focus.UNKNOWN,"malformed global display fails closed");
+        check(TvHandoff.focus(focusDump+focusDump,6)==TvHandoff.Focus.UNKNOWN,"duplicate focus block is ambiguous");
+        check(TvHandoff.home(Frontend.EMPTY,TvHandoff.Focus.UNKNOWN)==TvHandoff.HomeAction.OPEN,"empty TV offers open");
+        check(TvHandoff.home(Frontend.GAME,TvHandoff.Focus.ELSEWHERE)==TvHandoff.HomeAction.RETURN,"game on TV can reclaim focus");
+        check(TvHandoff.home(Frontend.LIBRARY,TvHandoff.Focus.UNKNOWN)==TvHandoff.HomeAction.CHECK,"unknown focus is read-only check");
+        check(TvHandoff.home(Frontend.GAME,TvHandoff.Focus.TV)==TvHandoff.HomeAction.NONE&&
+            TvHandoff.home(Frontend.OTHER,TvHandoff.Focus.ELSEWHERE)==TvHandoff.HomeAction.NONE,"confirmed and occupied TVs need no action");
+        check(TvHandoff.focus(focusDump.replace("FocusedDisplayId: 6","FocusedDisplayId: 1"),6)==TvHandoff.Focus.UNKNOWN,
+            "unobserved active window is not permission to steal focus");
+        Fake noWrite=new Fake(snap(HD,Frontend.GAME));
+        try(CoreService c=new CoreService(noWrite,5000)){
+            var ready=cmd(c,START);
+            noWrite.snapshot=snap(UHD,Frontend.EMPTY);
+            var checkOnly=c.submit(READ_TV_FOCUS,ready.generation()).get(3,TimeUnit.SECONDS);
+            check(checkOnly.observation().hdmi().physicalUhd4k()&&noWrite.calls.get()==0,"focus inspection observes but never reconciles UHD");
+            c.submit(RETURN_FOCUS,ready.generation()).get(3,TimeUnit.SECONDS);
+            check(noWrite.calls.get()==0,"refocus when game exited never launches or moves");
+        }
+        AtomicInteger modeAfterGame=new AtomicInteger();
+        Fake active4k=new Fake(snap(UHD,Frontend.GAME)){
+            @Override public void perform(Action action,Snapshot expected){
+                super.perform(action,expected);
+                if(action==Action.PREFER_HDMI_MODE){modeAfterGame.incrementAndGet();snapshot=snap(HD,Frontend.EMPTY);}
+            }
+        };
+        try(CoreService c=new CoreService(active4k,20)){
+            var gameReady=cmd(c,START);
+            c.submit(RETURN_FOCUS,gameReady.generation()).get(3,TimeUnit.SECONDS);
+            awaitState(c,State.GAMING,1000);
+            check(modeAfterGame.get()==0,"focus-only does not reconfigure a playing 4K game");
+            active4k.snapshot=snap(UHD,Frontend.EMPTY);c.onObservationChanged();
+            awaitState(c,State.READY,1000);
+            check(modeAfterGame.get()==1,"focus-only does not consume later eligible idle UHD policy");
+        }
+        var targetPlan=new TvHandoff.Plan(TvHandoff.Operation.FOCUS,101,201,6);
+        var tvProof=new TvHandoff.Proof(Frontend.GAME,targetPlan,TvHandoff.Focus.TV);
+        var coverProof=new TvHandoff.Proof(Frontend.GAME,targetPlan,TvHandoff.Focus.ELSEWHERE);
+        var missingProof=new TvHandoff.Proof(Frontend.GAME,targetPlan,TvHandoff.Focus.UNKNOWN);
+        class Receiver implements TvHandoff.Verification {
+            int reads,writes;final TvHandoff.Proof[] evidence;
+            Receiver(TvHandoff.Proof... evidence){this.evidence=evidence;}
+            public TvHandoff.Proof read(){return evidence[Math.min(reads++,evidence.length-1)];}
+            public void focus(TvHandoff.Plan expected){if(expected.root()!=101||expected.leaf()!=201)throw new AssertionError("wrong task");writes++;}
+            public void waitForRead(){}
+        }
+        for(var op:new TvHandoff.Operation[]{TvHandoff.Operation.LAUNCH,TvHandoff.Operation.MOVE,TvHandoff.Operation.FOCUS}){
+            var original=new TvHandoff.Plan(op,101,201,op==TvHandoff.Operation.MOVE?1:6);
+            Receiver already=new Receiver(tvProof);TvHandoff.verify(original,already);
+            check(already.writes==0&&already.reads==1,"already verified zero focus writes: "+op);
+            Receiver transfer=new Receiver(coverProof,coverProof,tvProof);TvHandoff.verify(original,transfer);
+            check(transfer.writes==1&&transfer.reads==3,"one focus write observed after "+op);
+            Receiver unknown=new Receiver(missingProof);
+            try{TvHandoff.verify(original,unknown);throw new AssertionError("missing input accepted");}
+            catch(IllegalStateException expected){check(unknown.writes==0&&unknown.reads==5,"unknown focus is never success: "+op);}
+        }
+        Receiver replaced=new Receiver(coverProof,new TvHandoff.Proof(Frontend.GAME,
+            new TvHandoff.Plan(TvHandoff.Operation.FOCUS,102,202,6),TvHandoff.Focus.TV));
+        try{TvHandoff.verify(targetPlan,replaced);throw new AssertionError("replaced task accepted");}
+        catch(IllegalStateException expected){check(replaced.writes==1&&replaced.reads==2,"replaced task never gets another focus");}
+        Receiver occupied=new Receiver(new TvHandoff.Proof(Frontend.OTHER,targetPlan,TvHandoff.Focus.ELSEWHERE));
+        try{TvHandoff.verify(targetPlan,occupied);throw new AssertionError("occupied TV accepted");}
+        catch(IllegalStateException expected){check(occupied.writes==0,"other TV app never displaced");}
         check(TvHandoff.focused(focusDump,6),"global input display and Peanuts window agree");
         check(!TvHandoff.focused(focusDump.replace("FocusedDisplayId: 6","FocusedDisplayId: 1"),6),"per-display window alone is not global focus");
         check(!TvHandoff.focused(focusDump.replace(library,"other.pkg/.Main"),6),"HDMI focus alone is not gamepad ownership");

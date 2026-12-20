@@ -111,4 +111,16 @@ check('Binder.getCallingUid()!=allowedUid' in reader and monitorAidl.count("void
 check('token!=generation){unbind(this);return;}' in monitor and 'generation!=token||request!=id' in monitor
       and "if(!connecting||inFlight)retirePageConnection();" in monitor and "handler.removeCallbacks(next)" in monitor,
       "late bind, timeout, stale sample retired")
+root_service=(app / "java/gamecenter/app/GameCenterRootService.java").read_text()
+platform=(app / "java/gamecenter/app/DiagnosticPlatform.java").read_text()
+handoff=(app / "java/gamecenter/app/ExternalDisplayActions.java").read_text()
+read_branch=root_service.split("else if(command==CoreService.Command.READ_TV_FOCUS)",1)[1].split("}else",1)[0]
+check("core.submit(command,expectedGeneration)" in read_branch and "onObservationChanged" not in read_branch and
+      'case FOCUS_READ -> service.execute("READ_TV_FOCUS",targetGeneration);' in main, "checking input uses read-only queue, not policy reconciliation")
+check("focusReadPending=true" in main and "drainFocusRead();" in main and
+      'lastSnapshot.putString("tvFocus","UNKNOWN")' in main, "a cover-focus hint survives a busy cache and failed reads lose their proof")
+check('case RETURN -> Request.RETURN_FOCUS' in main and 'case RETURN_FOCUS -> service.execute("RETURN_FOCUS"' in main
+      and "(focusOnly && plan.op()!=TvHandoff.Operation.FOCUS)" in handoff, "explicit focus cannot turn into launch or move")
+check("!lock.isKeyguardLocked()" in platform and "latest.plan().equals(expectedTask)" in handoff and
+      "TvHandoff.verify(previous" in handoff, "all three user actions share protected post-action evidence")
 print("TOTAL PASS:", passed)

@@ -298,8 +298,8 @@ final class ControlCenterView extends LinearLayout {
         artwork.setSignal(physical);
         set(tvNote, switch(front){
             case "EMPTY" -> canOpen?"电视空闲，可以打开花生。":"电视已检测到，等待核心就绪。";
-            case "LIBRARY" -> "花生游戏库在电视前台。是否铺满以电视为准。";
-            case "GAME" -> "游戏在电视上，可点按钮把焦点交回电视。";
+            case "LIBRARY" -> "花生游戏库在电视前台。"+MainActivity.focusLabel(data)+"。";
+            case "GAME" -> "游戏在电视前台。"+MainActivity.focusLabel(data)+"。";
             case "OTHER" -> "电视已有应用，请退出后在手机外屏操作。";
             case "UNKNOWN" -> "前台未确认，暂不启动花生。";
             default -> mismatch?"先在诊断与恢复中重启服务。":

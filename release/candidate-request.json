@@ -1,1 +1,1 @@
-{"version":"0.5.14-candidate","reason":"Keep authorized cover telemetry live while HDMI has input focus"}
+{"version":"0.5.15-candidate","reason":"Verify physical HDMI picture and gamepad focus separately on explicit handoff"}

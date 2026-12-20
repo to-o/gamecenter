@@ -11,6 +11,8 @@ import android.view.Display;
 import gamecenter.core.CorePolicy;
 import gamecenter.core.CoreService;
 import gamecenter.core.SystemObservation;
+import gamecenter.core.TvHandoff;
+import android.app.KeyguardManager;
 final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         DisplayManager.DisplayListener {
     private final Context context;
@@ -98,6 +100,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         boolean dependency=Process.myUid()==0&&displays!=null;
         CorePolicy.Display hdmi=null;
         CorePolicy.Frontend front=CorePolicy.Frontend.UNKNOWN;
+        TvHandoff.Focus focus=TvHandoff.Focus.UNKNOWN;
         try {
             UserManager um=context.getSystemService(UserManager.class);
             unlocked=um!=null&&um.isUserUnlocked();
@@ -124,10 +127,14 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
                 try{front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),hdmi.id());}
                 catch(Exception e){front=CorePolicy.Frontend.UNKNOWN;b.putString("observationError","activity: "+e.getClass().getSimpleName());}
             }
+            if(hdmi!=null && TvHandoff.onTv(front)) {
+                try { focus=TvHandoff.focus(SystemProbe.read(SystemProbe.Query.INPUT),hdmi.id()); }
+                catch(Exception ignored){ /* Video state remains independently useful. */ }
+            }
             SystemObservation.Displays end=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
             if(!target.equals(end))throw new IllegalStateException("HDMI changed during observation");
         } catch(Exception e) {
-            known=false;hdmi=null;front=CorePolicy.Frontend.UNKNOWN;
+            known=false;hdmi=null;front=CorePolicy.Frontend.UNKNOWN;focus=TvHandoff.Focus.UNKNOWN;
             b.remove("physicalHdmi");b.remove("logicalHdmi");b.remove("physical1080p60");
             b.putString("observationError",e.getClass().getSimpleName());
         }
@@ -136,13 +143,16 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         try{b.putInt("displayResources",displayResources.count());}catch(Exception e){b.putInt("displayResources",-1);}
         b.putLong("observedAt",System.currentTimeMillis());
         latest=b;
-        return new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front);
+        return new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,focus);
     }
     @Override public void perform(CorePolicy.Action action, CorePolicy.Snapshot expected) throws Exception {
         if (!runRequested() || !expected.available()) throw new SecurityException("manual run and known HDMI required");
         switch (action) {
             case PREFER_HDMI_MODE -> ExternalDisplayActions.preferPhysicalMode(displays, expected, displayResources);
-            case OPEN_LIBRARY -> ExternalDisplayActions.openLibrary(expected, this::runRequested);
+            case OPEN_LIBRARY, RETURN_FOCUS -> ExternalDisplayActions.openLibrary(expected,action==CorePolicy.Action.RETURN_FOCUS, () -> {
+                KeyguardManager lock=context.getSystemService(KeyguardManager.class);
+                return runRequested() && lock!=null && !lock.isKeyguardLocked();
+            });
             default -> throw new IllegalArgumentException("unsupported operation");
         }
     }

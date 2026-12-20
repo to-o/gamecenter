@@ -20,7 +20,7 @@ public final class CoreService implements AutoCloseable {
          */
         void perform(Action action, Snapshot expected) throws Exception;
     }
-    public enum Command { START, STOP, STATUS, OPEN_LIBRARY }
+    public enum Command { START, STOP, STATUS, OPEN_LIBRARY, RETURN_FOCUS, READ_TV_FOCUS }
     public enum Lifecycle { STOPPED, RUNNING, CLEANUP_REQUIRED }
     public record Status(State state, String reason, Snapshot observation, Action pending,
                          int attempts, long generation, Lifecycle lifecycle) {}
@@ -74,7 +74,8 @@ public final class CoreService implements AutoCloseable {
                         case STOP -> {
                             stopDispatch();
                         }
-                        case OPEN_LIBRARY -> openLibrary(expectedGeneration);
+                        case OPEN_LIBRARY, RETURN_FOCUS -> openLibrary(expectedGeneration,command==Command.RETURN_FOCUS);
+                        case READ_TV_FOCUS -> {result.complete(inspectFocus(expectedGeneration));return;}
                         case STATUS -> {}
                     }
                     result.complete(status);
@@ -84,7 +85,19 @@ public final class CoreService implements AutoCloseable {
         return result;
     }
     /** User action only. Revalidate identity, never auto-repeat a singleTask launch. */
-    private void openLibrary(long expectedGeneration) {
+    private Status inspectFocus(long expectedGeneration) {
+        Status previous=status; Snapshot fresh=null;
+        if(active&&!closed&&generation==expectedGeneration&&hdmi.identity!=null){
+            try{var read=platform.observe();
+                if(read.available()&&hdmi.identity.equals(read.hdmi().sessionKey()))fresh=read;
+            }catch(Exception ignored){/* An unconfirmed snapshot cannot authorize a write. */}
+        }
+        // Do not reconcile, dispatch, change mode, arm retries, or publish recursive notifications.
+        Status observed=new Status(previous.state(),previous.reason(),fresh,previous.pending(),previous.attempts(),generation,previous.lifecycle());
+        if(expectedGeneration==generation)status=observed;
+        return observed;
+    }
+    private void openLibrary(long expectedGeneration,boolean focusOnly) {
         if (!active || closed || (status.state() != State.READY && status.state()!=State.GAMING && status.state()!=State.DEGRADED) || generation != expectedGeneration || hdmi.identity == null
                 || hdmi.libraryReads != 0 || hdmi.retry != null || !platform.runRequested())
             throw new IllegalStateException("wait for current HDMI session");
@@ -92,17 +105,21 @@ public final class CoreService implements AutoCloseable {
         try { s = platform.observe(); }
         catch (Exception e) { throw new IllegalStateException("HDMI check failed", e); }
         if (!s.available() || !hdmi.identity.equals(s.hdmi().sessionKey())
-                || !TvHandoff.eligible(s.frontend()) || !platform.runRequested()) {
+                || !TvHandoff.eligible(s.frontend()) || (focusOnly&&!TvHandoff.onTv(s.frontend())) || !platform.runRequested()) {
             set(State.DEGRADED, "TV unavailable or already occupied", s, Action.NONE, 0);
             return;
         }
         hdmi.libraryReads = 1;
-        hdmi.modeDone = true;
+        if(!focusOnly)hdmi.modeDone = true;
         set(State.CONFIGURING, "sending Peanuts to TV", s, Action.OPEN_LIBRARY, 1);
-        try { platform.perform(Action.OPEN_LIBRARY, s); }
+        try { platform.perform(focusOnly?Action.RETURN_FOCUS:Action.OPEN_LIBRARY, s); }
         catch (Exception e) {
             hdmi.libraryReads = 0;
-            set(State.DEGRADED, "library launch blocked or not confirmed", s, Action.NONE, 0);
+            // A move/launch may have succeeded before the input proof failed. Never return the pre-action snapshot.
+            Snapshot actual=null;
+            try{var read=platform.observe();if(read.available()&&s.hdmi().sessionKey().equals(read.hdmi().sessionKey()))actual=read;}
+            catch(Exception ignored){/* Unknown readback is not success. */}
+            set(State.DEGRADED, "library launch blocked or not confirmed", actual, Action.NONE, 0);
             return;
         }
         scheduleRetry();

@@ -7,7 +7,7 @@ public final class CorePolicy {
     private CorePolicy() {}
     public enum State { WAIT_SYSTEM, WAIT_UNLOCK, IDLE, CONFIGURING, READY, GAMING, RECOVERING, DEGRADED, STOPPED }
     public enum Frontend { UNKNOWN, EMPTY, LIBRARY, GAME, OTHER }
-    public enum Action { NONE, PREFER_HDMI_MODE, OPEN_LIBRARY }
+    public enum Action { NONE, PREFER_HDMI_MODE, OPEN_LIBRARY, RETURN_FOCUS }
     public record Display(int id, String uniqueId, int physicalWidth, int physicalHeight,
                           float physicalHz, float preferred1080Hz) {
         public Display {
@@ -23,9 +23,12 @@ public final class CorePolicy {
         public String sessionKey() { return id + ":" + uniqueId; }
     }
     public record Snapshot(boolean systemReady, boolean unlocked, boolean dependencyReady,
-                           boolean displayKnown, Display hdmi, Frontend frontend) {
+                           boolean displayKnown, Display hdmi, Frontend frontend, TvHandoff.Focus focus) {
+        public Snapshot(boolean ready,boolean unlocked,boolean dependency,boolean known,Display hdmi,Frontend frontend){
+            this(ready,unlocked,dependency,known,hdmi,frontend,TvHandoff.Focus.UNKNOWN);
+        }
         public Snapshot {
-            Objects.requireNonNull(frontend);
+            Objects.requireNonNull(frontend);Objects.requireNonNull(focus);
             if (!displayKnown && hdmi != null) throw new IllegalArgumentException("unknown HDMI");
         }
         public boolean available() {
