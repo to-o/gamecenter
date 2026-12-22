@@ -55,13 +55,18 @@ public final class SystemObservation {
     public static final String LIBRARY = PACKAGE + "/dev.nxnative.android.MainActivity";
     private static final String GAME = PACKAGE + "/dev.nxnative.android.GameActivity";
 
+    // Current task/resumed records precede this top-level AOSP/One UI section marker.
+    // Orientation/transition history after it can retain a GameActivity long after its process exits.
+    private static boolean endOfTaskInventory(String line) {
+        return line.stripTrailing().equals("ActivityTaskSupervisor state:");
+    }
     /** A missing, duplicated or truncated section is never an empty television. */
     public static CorePolicy.Frontend frontend(String dump, int target) {
         if (target <= 1) return CorePolicy.Frontend.UNKNOWN;
         boolean inside = false, seen = false, complete = false, occupied = false;
         String top = null;
         for (String line : dump.split("\\R")) {
-            if (line.startsWith("ActivityTaskSupervisor state:")) { complete = true; break; }
+            if (endOfTaskInventory(line)) { complete = true; break; }
             Matcher d = TASK_DISPLAY.matcher(line);
             if (d.matches()) {
                 inside = Integer.parseInt(d.group(1)) == target;
@@ -88,13 +93,15 @@ public final class SystemObservation {
 
     /** Restore on an empty TV or in a library-only stack; never over a hidden game or foreign task. */
     public static boolean safePhysicalModeTarget(String dump, int target, CorePolicy.Frontend expected) {
-        if (frontend(dump, target) != expected || dump.contains(GAME)) return false;
-        if (expected == CorePolicy.Frontend.EMPTY) return true;
-        if (expected != CorePolicy.Frontend.LIBRARY) return false;
+        if ((expected != CorePolicy.Frontend.EMPTY && expected != CorePolicy.Frontend.LIBRARY)
+                || frontend(dump, target) != expected) return false;
         boolean inside = false;
         int history = 0;
         for (String line : dump.split("\\R")) {
-            if (line.startsWith("ActivityTaskSupervisor state:")) break;
+            if (endOfTaskInventory(line)) return expected == CorePolicy.Frontend.EMPTY || history == 1;
+            // All displays AND the global resumed record, not just the target/top activity.
+            // Fail closed on any game reference within the live inventory, even an unfamiliar record shape.
+            if (line.contains(GAME)) return false;
             Matcher d = TASK_DISPLAY.matcher(line);
             if (d.matches()) { inside = Integer.parseInt(d.group(1)) == target; continue; }
             if (inside && line.contains("* Hist")) {
@@ -102,6 +109,6 @@ public final class SystemObservation {
                 history++;
             }
         }
-        return history == 1;
+        return false; // Missing end marker: never authorize from a partial dump.
     }
 }

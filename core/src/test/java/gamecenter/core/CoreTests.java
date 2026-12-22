@@ -309,6 +309,21 @@ public final class CoreTests {
 
         check(SystemObservation.safePhysicalModeTarget(empty,6,Frontend.EMPTY),"empty physical target");
         check(SystemObservation.safePhysicalModeTarget(libraryDump,6,Frontend.LIBRARY),"library only cleanup");
+        String orientation="      source=ActivityRecord{103509780 u0 "+game+" t931} SCREEN_ORIENTATION_SENSOR_LANDSCAPE\n";
+        check(SystemObservation.safePhysicalModeTarget(libraryDump+orientation,6,Frontend.LIBRARY),
+            "completed HDMI-only library inventory ignores stale One UI orientation history");
+        check(SystemObservation.safePhysicalModeTarget(empty+orientation,6,Frontend.EMPTY),
+            "completed empty display ignores same stale orientation history");
+        String liveElsewhere=cover+"    * Hist  #2: ActivityRecord{103509780 u0 "+game+" t931}\n"+header+stack+tail;
+        check(!SystemObservation.safePhysicalModeTarget(liveElsewhere+orientation,6,Frontend.LIBRARY),
+            "hidden game on another display blocks a clean HDMI library despite historical suffix");
+        check(!SystemObservation.safePhysicalModeTarget(libraryDump.replace("another/.App",game),6,Frontend.LIBRARY),
+            "global currently-resumed game before supervisor marker blocks clean library");
+        check(!SystemObservation.safePhysicalModeTarget(header+stack+orientation,6,Frontend.LIBRARY),
+            "no final supervisor marker fails closed");
+        check(!SystemObservation.safePhysicalModeTarget(libraryDump.replace("ActivityTaskSupervisor state:","ActivityTaskSupervisor state: incomplete")+orientation,6,Frontend.LIBRARY)
+                && !SystemObservation.safePhysicalModeTarget(empty.replace("ActivityTaskSupervisor state:","  ActivityTaskSupervisor state:"),6,Frontend.EMPTY),
+            "partial/indented lookalike marker is not the live inventory boundary");
         check(!SystemObservation.safePhysicalModeTarget(libraryDump,6,Frontend.EMPTY),"changed foreground blocked");
         check(!SystemObservation.safePhysicalModeTarget(header+stack+"    * Hist  #1: ActivityRecord{888 u0 another/.App t2}\n"+tail,6,Frontend.LIBRARY),"mixed history not safe for restore");
         check(!SystemObservation.safePhysicalModeTarget(cover+stack.replace(library,game)+header+tail,6,Frontend.EMPTY),"hidden game blocks mode changes");

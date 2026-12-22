@@ -1,1 +1,1 @@
-{"version":"0.5.17-candidate","reason":"Reconcile verified library-only HDMI 4K to 1080p60 once per connection; report physical readback independently of Peanuts handoff. No vendor override or game changes."}
+{"version":"0.5.18-candidate","reason":"Ignore stale One UI orientation history after the complete live activity inventory; retain all-display live game, pre-write process, identity and journal guards."}
