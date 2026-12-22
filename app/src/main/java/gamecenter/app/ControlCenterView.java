@@ -36,7 +36,10 @@ final class ControlCenterView extends LinearLayout {
     private final TextView title, tagline, tvHeading, service, signal, tvNote, window, recovery, message, version;
     private final DockArtwork artwork;
     private final DeviceStatusCard deviceStatus;
-    private final Button expand;
+    private final Button expand, coolerButton;
+    private final LinearLayout coolerPanel;
+    private final TextView coolerInfo;
+    private Runnable coolerLeave;
     private Button start, open, stop;
     private Bundle data;
     private Insets insets=Insets.NONE;
@@ -106,6 +109,17 @@ final class ControlCenterView extends LinearLayout {
         deviceStatus=new DeviceStatusCard(a);
         deviceStatus.setNavigate(()->navigate(page==Page.MONITOR?Page.HOME:Page.MONITOR));
         addWithGap(dashboard,deviceStatus,8);
+        coolerPanel=column();
+        coolerPanel.setBackground(shape(CARD,CARD,16,EDGE));
+        coolerPanel.setPadding(dp(12),dp(10),dp(12),dp(10));
+        TextView coolerTitle=label("红魔 8 Pro  ·  散热器",16,TEXT,true);
+        coolerTitle.setAccessibilityHeading(true);
+        coolerPanel.addView(coolerTitle);
+        coolerInfo=label("未连接  ·  只读监测",14,MUTED,false);
+        addWithGap(coolerPanel,coolerInfo,4);
+        coolerButton=button("连接散热器",false);
+        addWithGap(coolerPanel,coolerButton,6);
+        addWithGap(content,coolerPanel,7);
         addWithGap(content,message,5);
         expand=button("诊断与恢复",false);
         expand.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
@@ -144,6 +158,8 @@ final class ControlCenterView extends LinearLayout {
         return b;
     }
 
+    void coolerActions(Runnable toggle,Runnable leave){coolerButton.setOnClickListener(v->toggle.run());coolerLeave=leave;}
+    void coolerStatus(String note,boolean active){set(coolerInfo,note);set(coolerButton,active?"断开 / 取消":"连接散热器");}
     void initialFocus(){ if(start!=null && start.isShown())start.requestFocus(); }
     TextView message(){ return message; }
     DeviceStatusCard deviceStatus(){return deviceStatus;}
@@ -163,6 +179,7 @@ final class ControlCenterView extends LinearLayout {
     }
     private void navigate(Page target){
         if(target==page)return;
+        if(page==Page.MONITOR && coolerLeave!=null)coolerLeave.run();
         page=target;
         renderPage();
         render();
@@ -175,6 +192,7 @@ final class ControlCenterView extends LinearLayout {
         tagline.setText(home?"电视游戏底座  /  HDMI":monitor?"设备状态 · 只读":"HDMI · 恢复和核心状态");
         dashboard.setVisibility(page==Page.RECOVERY?GONE:VISIBLE);
         tv.setVisibility(home?VISIBLE:GONE);
+        coolerPanel.setVisibility(monitor?VISIBLE:GONE);
         deviceStatus.pageExpanded(monitor);
         deviceStatus.shown(page!=Page.RECOVERY);
         expand.setVisibility(monitor?GONE:VISIBLE);

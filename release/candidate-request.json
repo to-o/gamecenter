@@ -1,1 +1,1 @@
-{"version":"0.5.15-candidate","reason":"Verify physical HDMI picture and gamepad focus separately on explicit handoff"}
+{"version":"0.5.16-candidate","reason":"Read-only foreground RedMagic 8 Pro BLE telemetry; no cooler or TV mode control changes"}

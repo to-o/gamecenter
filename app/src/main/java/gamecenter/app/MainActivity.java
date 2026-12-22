@@ -27,6 +27,7 @@ public final class MainActivity extends Activity {
     private TextView output;
     private ControlCenterView dashboard;
     private DeviceMonitor monitor;
+    private CoolerReader cooler;
     private Button connect, refresh, stop, library, restart;
     private enum Request { START, STATUS, CACHED, FOCUS_READ, OPEN_LIBRARY, RETURN_FOCUS }
     private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -116,6 +117,8 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         getWindow().setDecorFitsSystemWindows(false);
         dashboard = new ControlCenterView(this);
+        cooler=new CoolerReader(this,dashboard);
+        dashboard.coolerActions(cooler::toggle,cooler::leave);
         monitor=new DeviceMonitor(this,dashboard.deviceStatus());
         connect = dashboard.action("start", "启动电视模式", v -> connect());
         refresh = dashboard.action("refresh", "刷新状态", v -> query(Request.STATUS));
@@ -442,7 +445,16 @@ public final class MainActivity extends Activity {
         if(remote!=null)listen(remote,false);
         super.onPause();
     }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants){
+        super.onRequestPermissionsResult(code,permissions,grants);
+        if(code==CoolerReader.PERMISSION_REQUEST && cooler!=null)cooler.permissionResult(grants);
+    }
+    @Override protected void onStop(){
+        if(cooler!=null)cooler.leave();
+        super.onStop();
+    }
     @Override public void onDestroy() {
+        if(cooler!=null)cooler.leave();
         if(monitor!=null)monitor.close();
         destroyed = true;visible=false;uiHandler.removeCallbacksAndMessages(null);
         generation++;

@@ -33,6 +33,7 @@ jobs:
           mkdir -p build/core-test
           javac --release 17 -Xlint:all -Werror -d build/core-test $(find core/src/main/java core/src/test/java -name '*.java')
           java -cp build/core-test gamecenter.core.CoreTests
+          java -cp build/core-test gamecenter.core.CoolerTests
           python3 tests/check-manual-lifecycle.py
       - name: Build unsigned candidate
         run: |
