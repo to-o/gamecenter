@@ -96,7 +96,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         b.putInt("pid",Process.myPid());
         boolean unlocked=false;
         boolean systemReady=false;
-        boolean known=false;
+        boolean known=false, safeModeTask=false;
         boolean dependency=Process.myUid()==0&&displays!=null;
         CorePolicy.Display hdmi=null;
         CorePolicy.Frontend front=CorePolicy.Frontend.UNKNOWN;
@@ -124,7 +124,11 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
                 b.putBoolean("physical1080p60",hdmi.physical1080p60());
             }
             if(hdmi!=null){
-                try{front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),hdmi.id());}
+                try{String activity=SystemProbe.read(SystemProbe.Query.ACTIVITY);
+                    front=SystemObservation.frontend(activity,hdmi.id());
+                    if(hdmi.physicalUhd4k() && CorePolicy.near60(hdmi.preferred1080Hz()))
+                        safeModeTask=SystemObservation.safePhysicalModeTarget(activity,hdmi.id(),front);
+                }
                 catch(Exception e){front=CorePolicy.Frontend.UNKNOWN;b.putString("observationError","activity: "+e.getClass().getSimpleName());}
             }
             if(hdmi!=null && TvHandoff.onTv(front)) {
@@ -143,12 +147,16 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         try{b.putInt("displayResources",displayResources.count());}catch(Exception e){b.putInt("displayResources",-1);}
         b.putLong("observedAt",System.currentTimeMillis());
         latest=b;
-        return new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,focus);
+        return new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,focus,safeModeTask);
+    }
+    @Override public CoreService.ModeReceipt requestPhysicalMode(CorePolicy.Snapshot expected) throws Exception {
+        if(!runRequested())throw new CoreService.ModeBlocked();
+        return ExternalDisplayActions.preferPhysicalMode(displays,expected,displayResources,this::runRequested);
     }
     @Override public void perform(CorePolicy.Action action, CorePolicy.Snapshot expected) throws Exception {
         if (!runRequested() || !expected.available()) throw new SecurityException("manual run and known HDMI required");
         switch (action) {
-            case PREFER_HDMI_MODE -> ExternalDisplayActions.preferPhysicalMode(displays, expected, displayResources);
+            case PREFER_HDMI_MODE -> requestPhysicalMode(expected);
             case OPEN_LIBRARY, RETURN_FOCUS -> ExternalDisplayActions.openLibrary(expected,action==CorePolicy.Action.RETURN_FOCUS, () -> {
                 KeyguardManager lock=context.getSystemService(KeyguardManager.class);
                 return runRequested() && lock!=null && !lock.isKeyguardLocked();

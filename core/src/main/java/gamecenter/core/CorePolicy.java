@@ -23,9 +23,9 @@ public final class CorePolicy {
         public String sessionKey() { return id + ":" + uniqueId; }
     }
     public record Snapshot(boolean systemReady, boolean unlocked, boolean dependencyReady,
-                           boolean displayKnown, Display hdmi, Frontend frontend, TvHandoff.Focus focus) {
+                           boolean displayKnown, Display hdmi, Frontend frontend, TvHandoff.Focus focus, boolean safeModeTask) {
         public Snapshot(boolean ready,boolean unlocked,boolean dependency,boolean known,Display hdmi,Frontend frontend){
-            this(ready,unlocked,dependency,known,hdmi,frontend,TvHandoff.Focus.UNKNOWN);
+            this(ready,unlocked,dependency,known,hdmi,frontend,TvHandoff.Focus.UNKNOWN,false);
         }
         public Snapshot {
             Objects.requireNonNull(frontend);Objects.requireNonNull(focus);
@@ -38,7 +38,8 @@ public final class CorePolicy {
     public static boolean isUhd4k(int width,int height) { return width==3840 && height==2160; }
     public static boolean near60(float hz) { return Float.isFinite(hz) && hz >= 59.9f && hz <= 60.1f; }
     public static boolean physicalModeEligible(Snapshot s) {
-        return s.available() && s.frontend() == Frontend.EMPTY && s.hdmi().physicalUhd4k()
+        return s.available() && s.safeModeTask() && (s.frontend() == Frontend.EMPTY || s.frontend() == Frontend.LIBRARY)
+            && s.hdmi().physicalUhd4k()
             && near60(s.hdmi().preferred1080Hz());
     }
 }

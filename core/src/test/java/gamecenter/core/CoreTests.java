@@ -10,7 +10,7 @@ public final class CoreTests {
     static final Display UHD = new Display(6,"physical:test",3840,2160,30,60);
     static final Display HD = new Display(6,"physical:test",1920,1080,59.94f,60);
     static Snapshot snap(Display d, Frontend f) {
-        return new Snapshot(true,true,true,true,d,f);
+        return new Snapshot(true,true,true,true,d,f,TvHandoff.Focus.UNKNOWN,f==Frontend.EMPTY||f==Frontend.LIBRARY);
     }
     static void check(boolean value, String name) {
         if (!value) throw new AssertionError(name);
@@ -39,6 +39,136 @@ public final class CoreTests {
             Thread.sleep(10);
         } while(System.nanoTime()<deadline);
         throw new AssertionError("expected "+state+", got "+last);
+    }
+    private static CoreService.Status observed(CoreService c) throws Exception {
+        c.onObservationChanged();
+        return cmd(c,STATUS); // queue barrier
+    }
+    private static CoreService.Status awaitMode(CoreService c,CoreService.ModeStatus mode) throws Exception {
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        CoreService.Status last;
+        do{
+            last=cmd(c,STATUS);
+            if(last.mode()==mode)return last;
+            Thread.sleep(5);
+        }while(System.nanoTime()<deadline);
+        throw new AssertionError("expected "+mode+", got "+last);
+    }
+    private static void testHdmiReconcile() throws Exception {
+        // One known Hisense-like session: empty 1080 -> explicit handoff -> library at physical UHD@30.
+        for(boolean failHandoff:new boolean[]{false,true}){
+            AtomicInteger handoffs=new AtomicInteger(),preferences=new AtomicInteger();
+            Fake f=new Fake(snap(HD,Frontend.EMPTY)){
+                @Override public void perform(Action action,Snapshot s){
+                    if(action==Action.OPEN_LIBRARY){
+                        handoffs.incrementAndGet();
+                        if(failHandoff)throw new IllegalStateException("failed handoff");
+                        snapshot=snap(HD,Frontend.LIBRARY);
+                    }else if(action==Action.PREFER_HDMI_MODE)preferences.incrementAndGet();
+                    else throw new AssertionError(action);
+                }
+            };
+            try(CoreService c=new CoreService(f,30)){
+                long gen=cmd(c,START).generation();
+                var handoff=c.submit(OPEN_LIBRARY,gen).get(3,TimeUnit.SECONDS);
+                check(failHandoff?handoff.state()==State.DEGRADED:awaitState(c,State.READY,2000).observation().frontend()==Frontend.LIBRARY,
+                    "handoff reported independently; fail="+failHandoff);
+                f.snapshot=snap(UHD,Frontend.LIBRARY);
+                var late=observed(c);
+                check(late.mode()==CoreService.ModeStatus.REQUESTED && preferences.get()==1 && handoffs.get()==1,
+                    "late UHD on verified library requests once even after handoff; fail="+failHandoff);
+                f.snapshot=snap(UHD,Frontend.GAME);
+                check(observed(c).state()==State.GAMING,"game protected during physical readback");
+                f.snapshot=snap(HD,Frontend.GAME); // no callback: outstanding physical read must survive game appearance
+                var actual=awaitMode(c,CoreService.ModeStatus.VERIFIED);
+                check(actual.state()==State.GAMING && actual.observation().hdmi().physical1080p60() && preferences.get()==1,
+                    "timer confirms actual physical 59.94 while gaming; no game write");
+                f.snapshot=snap(UHD,Frontend.LIBRARY);
+                check(observed(c).mode()==CoreService.ModeStatus.NOT_APPLIED && preferences.get()==1,"later drift cannot replay write");
+                c.onDisplayRemoved(UHD.id());
+                check(observed(c).generation()!=gen && preferences.get()==2,"genuine reattach starts a fresh bounded session");
+            }
+        }
+        AtomicInteger physicalReads=new AtomicInteger();
+        Fake hidden=new Fake(new Snapshot(true,true,true,true,UHD,Frontend.LIBRARY)){
+            @Override public Snapshot observe(){physicalReads.incrementAndGet();return super.observe();}
+        };
+        try(CoreService c=new CoreService(hidden,25)){
+            check(cmd(c,START).mode()==CoreService.ModeStatus.PROTECTED && hidden.calls.get()==0,"mixed library evidence prevents dispatch");
+            hidden.snapshot=snap(UHD,Frontend.OTHER);
+            check(observed(c).mode()==CoreService.ModeStatus.PROTECTED && hidden.calls.get()==0,"foreign task protected");
+            hidden.snapshot=snap(UHD,Frontend.LIBRARY);
+            check(observed(c).mode()==CoreService.ModeStatus.REQUESTED && hidden.calls.get()==1,"later clean task proof eligible");
+            check(awaitMode(c,CoreService.ModeStatus.NOT_APPLIED).state()==State.READY,"unchanged 4K truthfully reported with library still visible");
+            int probes=physicalReads.get();Thread.sleep(110);
+            check(physicalReads.get()==probes && hidden.calls.get()==1,"no polling or redispatch after read budget expires");
+        }
+        for(int outcome:new int[]{0,1,2,3}){
+            Fake f=new Fake(snap(UHD,Frontend.EMPTY)){
+                @Override public CoreService.ModeReceipt requestPhysicalMode(Snapshot s) throws Exception {
+                    calls.incrementAndGet();
+                    if(outcome==1)throw new CoreService.ModeBlocked();
+                    if(outcome==2)throw new IllegalStateException("private diagnostic");
+                    if(outcome==3)throw new SecurityException("could follow write");
+                    return CoreService.ModeReceipt.ALREADY_PREFERRED;
+                }
+            };
+            try(CoreService c=new CoreService(f,18)){
+                var r=cmd(c,START);
+                var expect=outcome==0?CoreService.ModeStatus.ALREADY_PREFERRED:
+                    outcome==1?CoreService.ModeStatus.REQUEST_BLOCKED:CoreService.ModeStatus.REQUEST_FAILED;
+                check(r.mode()==expect && !r.reason().contains("private"),"distinct no-write/rejection receipt "+outcome);
+                Thread.sleep(140);r=observed(c);
+                check(r.mode()==(outcome==0?CoreService.ModeStatus.PREFERENCE_NOT_APPLIED:expect) && f.calls.get()==1,
+                    "failure/existing preference never claims actual 1080 or writes twice "+outcome);
+            }
+        }
+        // A definite pre-write mode race can rearm, but only after an observed non-UHD epoch.
+        Fake changed=new Fake(snap(UHD,Frontend.LIBRARY)){
+            @Override public CoreService.ModeReceipt requestPhysicalMode(Snapshot s){
+                return calls.incrementAndGet()==1?CoreService.ModeReceipt.TARGET_CHANGED:CoreService.ModeReceipt.SUBMITTED;
+            }
+        };
+        try(CoreService c=new CoreService(changed,35)){
+            var first=cmd(c,START);
+            check(first.mode()==CoreService.ModeStatus.TARGET_CHANGED && changed.calls.get()==1,"explicit pre-write skip is not a submitted preference");
+            for(int i=0;i<6;i++)observed(c);
+            check(changed.calls.get()==1,"stable UHD callbacks cannot replay pre-write skip");
+            changed.snapshot=snap(HD,Frontend.LIBRARY);
+            check(observed(c).mode()==CoreService.ModeStatus.PHYSICAL_1080P60,"independent physical read rearms known no-write");
+            changed.snapshot=snap(UHD,Frontend.LIBRARY);
+            check(observed(c).mode()==CoreService.ModeStatus.REQUESTED && changed.calls.get()==2,"later transition allows first actual write");
+            changed.snapshot=snap(HD,Frontend.LIBRARY);awaitMode(c,CoreService.ModeStatus.VERIFIED);
+            changed.snapshot=snap(UHD,Frontend.LIBRARY);
+            var focus=c.submit(READ_TV_FOCUS,first.generation()).get(2,TimeUnit.SECONDS);
+            check(focus.observation().hdmi().physicalUhd4k() && focus.mode()==CoreService.ModeStatus.NOT_APPLIED && changed.calls.get()==2,
+                "fresh read-only focus does not show stale 1080p confirmation or replay");
+        }
+        Fake overlap=new Fake(snap(UHD,Frontend.EMPTY)){
+            @Override public void perform(Action a,Snapshot s){
+                calls.incrementAndGet();
+                if(a==Action.OPEN_LIBRARY)snapshot=snap(UHD,Frontend.LIBRARY);
+            }
+        };
+        try(CoreService c=new CoreService(overlap,80)){
+            long gen=cmd(c,START).generation();
+            check(c.submit(OPEN_LIBRARY,gen).get(2,TimeUnit.SECONDS).pending()==Action.OPEN_LIBRARY && overlap.calls.get()==2,
+                "explicit handoff may proceed while only a read-only mode confirmation is pending");
+            check(awaitMode(c,CoreService.ModeStatus.NOT_APPLIED).observation().frontend()==Frontend.LIBRARY && overlap.calls.get()==2,
+                "handoff success neither verifies nor cancels independent physical confirmation");
+        }
+        for(Display d:new Display[]{new Display(6,"physical:test",2560,1440,60,60),
+                new Display(6,"physical:test",1920,1080,120,60),new Display(6,"physical:test",4096,2160,60,60)}){
+            Fake keep=new Fake(snap(d,Frontend.LIBRARY));
+            try(CoreService c=new CoreService(keep,20)){
+                check(cmd(c,START).mode()==CoreService.ModeStatus.NON_4K && keep.calls.get()==0,
+                    "library never changes non-target "+d.physicalWidth()+"x"+d.physicalHeight()+"@"+d.physicalHz());
+            }
+        }
+        Fake noTarget=new Fake(snap(new Display(6,"physical:test",3840,2160,30,0),Frontend.LIBRARY));
+        try(CoreService c=new CoreService(noTarget,20)){
+            check(cmd(c,START).mode()==CoreService.ModeStatus.NO_TARGET && noTarget.calls.get()==0,"missing EDID target untouched");
+        }
     }
     public static void main(String[] args) throws Exception {
         check(ManualRunIntent.allowed(ManualRunIntent.encode(true)), "manual run authorization");
@@ -195,7 +325,9 @@ public final class CoreTests {
         check(!physicalModeEligible(snap(new Display(6,"local:4",3840,2160,60,0),Frontend.EMPTY)),"no advertised 1080p mode");
         check(!physicalModeEligible(new Snapshot(true,false,true,true,UHD,Frontend.EMPTY)),"locked phone");
         check(!physicalModeEligible(new Snapshot(true,true,false,true,UHD,Frontend.EMPTY)),"missing dependency");
-        for(Frontend front:Frontend.values())if(front!=Frontend.EMPTY)
+        check(physicalModeEligible(snap(UHD,Frontend.LIBRARY)),"verified singleton library eligible on actual 4K");
+        check(!physicalModeEligible(new Snapshot(true,true,true,true,UHD,Frontend.LIBRARY)),"library label alone is not task proof");
+        for(Frontend front:Frontend.values())if(front!=Frontend.EMPTY && front!=Frontend.LIBRARY)
             check(!physicalModeEligible(snap(UHD,front)),"protected: "+front);
 
         Fake idle=new Fake(snap(HD,Frontend.EMPTY));
@@ -244,7 +376,7 @@ public final class CoreTests {
             check(cmd(c,START).state()==State.IDLE && physical.calls.get()==0,"no write before physical attach");
             physical.snapshot=snap(qhd,Frontend.EMPTY);
             c.onObservationChanged();
-            check(awaitState(c,State.READY,1000).reason().equals("retaining non-4K TV mode")
+            check(awaitState(c,State.READY,1000).mode()==CoreService.ModeStatus.NON_4K
                 && physical.calls.get()==0,"physical 2K session has zero mutations and truthful status");
             physical.snapshot=snap(UHD,Frontend.GAME);
             c.onObservationChanged();awaitState(c,State.GAMING,1000);
@@ -253,7 +385,7 @@ public final class CoreTests {
             c.onObservationChanged();
             var actual=awaitState(c,State.READY,2000);
             check(physical.calls.get()==1,"same session may request mode once when actually 4K and idle");
-            check(!actual.observation().hdmi().physical1080p60()&&actual.reason().equals("retaining actual TV mode"),"no false claim after unconfirmed mode");
+            check(!actual.observation().hdmi().physical1080p60()&&actual.mode()==CoreService.ModeStatus.NOT_APPLIED,"no false claim after unconfirmed mode");
             for(int i=0;i<10;i++)c.onObservationChanged();
             cmd(c,STATUS);check(physical.calls.get()==1,"no repeated system preference writes on callbacks");
             cmd(c,STOP);check(restoreCalls.get()==1,"manual stop still restores owned legacy resources");
@@ -269,6 +401,7 @@ public final class CoreTests {
             cmd(c,START);
             check(awaitState(c,State.READY,2000).observation().hdmi().physical1080p60()&&standard.calls.get()==1,"standard physical fallback confirmed");
         }
+        testHdmiReconcile();
         Fake unknown=new Fake(snap(UHD,Frontend.UNKNOWN));
         try(CoreService c=new CoreService(unknown,20)){
             cmd(c,START);

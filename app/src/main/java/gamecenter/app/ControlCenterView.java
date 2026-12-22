@@ -328,10 +328,6 @@ final class ControlCenterView extends LinearLayout {
         String reason=valid?data.getString("reason",""):"";
         String warning=valid?data.getString("migrationNotice",""):"";
         String detail=switch(reason){
-            case "retaining non-4K TV mode" -> "当前不是 4K 输出，保持原样。";
-            case "4K TV has no eligible 1080p60 request" -> "未发现可用的 1080p60 模式，保持实际输出。";
-            case "retaining actual TV mode" -> "已尝试 1080p60，未确认生效。以上方实际输出为准。";
-            case "requesting physical 1080p60" -> "正在请求物理 1080p60。";
             case "library launch blocked or not confirmed", "library not observed on TV" ->
                 "未确认花生已投到电视，请刷新后重试。";
             case "display cleanup incomplete; reconnect TV or exit game and retry stop" ->
@@ -339,6 +335,22 @@ final class ControlCenterView extends LinearLayout {
             case "HDMI discovery uncertain", "observation failed" -> "请检查 HDMI 连接后刷新。";
             default -> "";
         };
+        String modeDetail=switch(valid?data.getString("physicalModeStatus",""):""){
+            case "NON_4K" -> "不是 3840×2160，保留电视原模式。";
+            case "NO_TARGET" -> "电视未报告可用的 1080p60 / 59.94 模式。";
+            case "PROTECTED" -> "当前应用或任务未经确认，未更改电视模式。";
+            case "REQUESTING" -> "正在检查是否可以设置 1080p60。";
+            case "REQUESTED" -> "已请求 1080p60，正在读取电视实际输出。";
+            case "ALREADY_PREFERRED" -> "系统已偏好 1080p60，正在读取实际输出。";
+            case "VERIFIED" -> "已读取到电视实际输出为 1080p60。";
+            case "NOT_APPLIED" -> "已请求 1080p60，但本次读取的实际输出不是 1080p60。";
+            case "PREFERENCE_NOT_APPLIED" -> "已读取到 1080p60 偏好，但电视实际输出尚未切换。";
+            case "REQUEST_BLOCKED" -> "安全检查未通过，未确认切换；本次连接不再重试。";
+            case "REQUEST_FAILED" -> "系统未确认 1080p60 设置；本次连接不再重试。";
+            case "TARGET_CHANGED" -> "设置前电视模式已变化，未写入新偏好。";
+            default -> "";
+        };
+        if(!modeDetail.isEmpty())detail=detail.isEmpty()?modeDetail:detail+"\n"+modeDetail;
         set(recovery,warning.isEmpty()?detail:detail.isEmpty()?warning:warning+"\n"+detail);
         recovery.setVisibility(recovery.length()==0?GONE:VISIBLE);
 

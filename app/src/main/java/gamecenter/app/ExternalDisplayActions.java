@@ -4,6 +4,8 @@ import android.os.Process;
 import android.hardware.display.DisplayManager;
 import android.view.Display;
 import gamecenter.core.CorePolicy;
+import gamecenter.core.CoreService.ModeReceipt;
+import gamecenter.core.CoreService.ModeBlocked;
 import gamecenter.core.TvHandoff;
 import gamecenter.core.SystemObservation;
 import java.io.ByteArrayOutputStream;
@@ -23,21 +25,21 @@ final class ExternalDisplayActions {
         }
         return best;
     }
-    static void preferPhysicalMode(DisplayManager manager,CorePolicy.Snapshot expected,DisplayResourceJournal journal) throws Exception {
+    static ModeReceipt preferPhysicalMode(DisplayManager manager,CorePolicy.Snapshot expected,DisplayResourceJournal journal,java.util.function.BooleanSupplier running) throws Exception {
         if(Process.myUid()!=0||manager==null||!CorePolicy.physicalModeEligible(expected))
-            throw new SecurityException("physical mode precondition");
+            throw new ModeBlocked();
         var target=new SystemObservation.Hdmi(expected.hdmi().id(),expected.hdmi().uniqueId());
         var identity=new SystemObservation.Displays(true,target);
         if(!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
             ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),expected.frontend()))
-            throw new IllegalStateException("HDMI or activity changed");
+            throw new ModeBlocked();
         Display display=manager.getDisplay(target.id());
         if(display==null||!display.isValid())throw new IllegalStateException("HDMI disappeared");
         float rate=preferredRate(display);
         if(!CorePolicy.near60(rate))throw new IllegalStateException("1080p60 not advertised");
         Display.Mode mode=display.getMode();
-        if(mode.getPhysicalWidth()==1920&&mode.getPhysicalHeight()==1080&&CorePolicy.near60(mode.getRefreshRate()))return;
-        if (!CorePolicy.isUhd4k(mode.getPhysicalWidth(),mode.getPhysicalHeight())) return;
+        if(mode.getPhysicalWidth()==1920&&mode.getPhysicalHeight()==1080&&CorePolicy.near60(mode.getRefreshRate()))return ModeReceipt.TARGET_CHANGED;
+        if (!CorePolicy.isUhd4k(mode.getPhysicalWidth(),mode.getPhysicalHeight())) return ModeReceipt.TARGET_CHANGED;
         // Explicit per-display preference only. Android can persist it for this display.
         String value=DisplayResourceJournal.readValue(DisplayResourceJournal.Kind.PREFERRED,target.id());
         if(value!=null){
@@ -45,25 +47,27 @@ final class ExternalDisplayActions {
             if(parts.length!=3)throw new IllegalStateException("preferred mode unknown");
             int width=Integer.parseInt(parts[0]),height=Integer.parseInt(parts[1]);
             float hz=Float.parseFloat(parts[2]);
-            if(width==1920&&height==1080&&CorePolicy.near60(hz))return;
+            if(width==1920&&height==1080&&CorePolicy.near60(hz))return ModeReceipt.ALREADY_PREFERRED;
         }
         if(!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
             ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),expected.frontend()))
-            throw new IllegalStateException("physical mode target changed");
+            throw new ModeBlocked();
         Display fresh=manager.getDisplay(target.id());
         if(fresh==null||!fresh.isValid()||Float.compare(rate,preferredRate(fresh))!=0)
             throw new IllegalStateException("supported mode changed");
-        if (!unchangedMode(manager, expected)) return;
+        if (!unchangedMode(manager, expected)) return ModeReceipt.TARGET_CHANGED;
         journal.apply(target,DisplayResourceJournal.Kind.PREFERRED,value,"1920 1080 "+Float.toString(rate),()->{
+            if(!running.getAsBoolean())throw new ModeBlocked();
             requireSafe(target,expected.frontend());
             if(!unchangedMode(manager,expected))throw new IllegalStateException("physical 4K mode changed before write");
         });
+        return ModeReceipt.SUBMITTED;
     }
     static void requireSafe(SystemObservation.Hdmi target,CorePolicy.Frontend front) throws Exception {
         var identity=new SystemObservation.Displays(true,target);
         if(Process.myUid()!=0||!gameProcessAbsent()||!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
             ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),front))
-            throw new IllegalStateException("display or protected task changed");
+            throw new ModeBlocked();
     }
     static boolean unchangedMode(DisplayManager displays, CorePolicy.Snapshot expected) {
         Display d = displays.getDisplay(expected.hdmi().id());

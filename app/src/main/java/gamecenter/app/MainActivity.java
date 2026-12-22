@@ -173,7 +173,7 @@ public final class MainActivity extends Activity {
         if (!s.getBoolean("hdmiKnown")) return "电视输出未确认，请检查 HDMI 并刷新";
         if (!s.containsKey("physicalHdmi")) return "请连接物理 HDMI；不使用投屏或虚拟输出";
         return switch (s.getString("frontend","")) {
-            case "LIBRARY", "GAME", "EMPTY" -> ("READY".equals(state) || "GAMING".equals(state) || "DEGRADED".equals(state)) ? null : "尚未就绪，请等待或刷新";
+            case "LIBRARY", "GAME", "EMPTY" -> ("READY".equals(state) || "GAMING".equals(state) || "DEGRADED".equals(state) || ("CONFIGURING".equals(state) && "PREFER_HDMI_MODE".equals(s.getString("pending")))) ? null : "尚未就绪，请等待或刷新";
             case "OTHER" -> "电视被其他应用占用，请退出该应用";
             default -> "电视前台未确认，请刷新状态";
         };

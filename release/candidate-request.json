@@ -1,1 +1,1 @@
-{"version":"0.5.16-candidate","reason":"Read-only foreground RedMagic 8 Pro BLE telemetry; no cooler or TV mode control changes"}
+{"version":"0.5.17-candidate","reason":"Reconcile verified library-only HDMI 4K to 1080p60 once per connection; report physical readback independently of Peanuts handoff. No vendor override or game changes."}

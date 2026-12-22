@@ -18,27 +18,40 @@ public final class CoreService implements AutoCloseable {
          * before changing the system. Return only after submission; observe() verifies results.
          * No game termination, blind input override, or arbitrary command execution.
          */
+        default ModeReceipt requestPhysicalMode(Snapshot expected) throws Exception {
+            perform(Action.PREFER_HDMI_MODE,expected);
+            return ModeReceipt.SUBMITTED;
+        }
         void perform(Action action, Snapshot expected) throws Exception;
     }
+    /** Thrown only by explicit pre-write guards, never inferred from an arbitrary platform exception. */
+    public static final class ModeBlocked extends Exception {
+        private static final long serialVersionUID=1L;
+        public ModeBlocked(){super("physical mode precondition failed");}
+    }
+    public enum ModeReceipt { SUBMITTED, ALREADY_PREFERRED, TARGET_CHANGED }
+    public enum ModeStatus { UNKNOWN, PHYSICAL_1080P60, NON_4K, NO_TARGET, PROTECTED, REQUESTING, REQUESTED,
+        ALREADY_PREFERRED, VERIFIED, NOT_APPLIED, PREFERENCE_NOT_APPLIED, TARGET_CHANGED, REQUEST_BLOCKED, REQUEST_FAILED }
     public enum Command { START, STOP, STATUS, OPEN_LIBRARY, RETURN_FOCUS, READ_TV_FOCUS }
     public enum Lifecycle { STOPPED, RUNNING, CLEANUP_REQUIRED }
     public record Status(State state, String reason, Snapshot observation, Action pending,
-                         int attempts, long generation, Lifecycle lifecycle) {}
+                         int attempts, long generation, Lifecycle lifecycle, ModeStatus mode) {}
     private final Platform platform;
     private final ScheduledThreadPoolExecutor queue = new ScheduledThreadPoolExecutor(1);
     private final AtomicBoolean changeQueued = new AtomicBoolean();
     private static final class HdmiSession {
         ScheduledFuture<?> retry;
         String identity;
-        int failedReads, display = -1, modeReads, libraryReads;
-        boolean modeDone;
+        int failedReads, display = -1, modeReadsLeft, libraryReads;
+        // Null means never dispatched. Latch before calling the platform: even an exception may follow a write.
+        ModeStatus receipt;
     }
     private final HdmiSession hdmi=new HdmiSession();
     private final long retryMillis;
     private volatile boolean closed;
     private boolean active;
     private volatile long generation;
-    private volatile Status status = new Status(State.STOPPED, "not started", null, Action.NONE, 0, 0, Lifecycle.STOPPED);
+    private volatile Status status = new Status(State.STOPPED, "not started", null, Action.NONE, 0, 0, Lifecycle.STOPPED,ModeStatus.UNKNOWN);
 
     public CoreService(Platform platform) { this(platform, 1000); }
     CoreService(Platform platform, long retryMillis) {
@@ -93,13 +106,13 @@ public final class CoreService implements AutoCloseable {
             }catch(Exception ignored){/* An unconfirmed snapshot cannot authorize a write. */}
         }
         // Do not reconcile, dispatch, change mode, arm retries, or publish recursive notifications.
-        Status observed=new Status(previous.state(),previous.reason(),fresh,previous.pending(),previous.attempts(),generation,previous.lifecycle());
+        Status observed=new Status(previous.state(),previous.reason(),fresh,previous.pending(),previous.attempts(),generation,previous.lifecycle(),reportMode(fresh));
         if(expectedGeneration==generation)status=observed;
         return observed;
     }
     private void openLibrary(long expectedGeneration,boolean focusOnly) {
-        if (!active || closed || (status.state() != State.READY && status.state()!=State.GAMING && status.state()!=State.DEGRADED) || generation != expectedGeneration || hdmi.identity == null
-                || hdmi.libraryReads != 0 || hdmi.retry != null || !platform.runRequested())
+        if (!active || closed || (status.state() != State.READY && status.state()!=State.GAMING && status.state()!=State.DEGRADED && status.pending()!=Action.PREFER_HDMI_MODE) || generation != expectedGeneration || hdmi.identity == null
+                || hdmi.libraryReads != 0 || (hdmi.retry != null && hdmi.modeReadsLeft==0) || !platform.runRequested())
             throw new IllegalStateException("wait for current HDMI session");
         Snapshot s;
         try { s = platform.observe(); }
@@ -110,7 +123,6 @@ public final class CoreService implements AutoCloseable {
             return;
         }
         hdmi.libraryReads = 1;
-        if(!focusOnly)hdmi.modeDone = true;
         set(State.CONFIGURING, "sending Peanuts to TV", s, Action.OPEN_LIBRARY, 1);
         try { platform.perform(focusOnly?Action.RETURN_FOCUS:Action.OPEN_LIBRARY, s); }
         catch (Exception e) {
@@ -165,8 +177,8 @@ public final class CoreService implements AutoCloseable {
         cancelRetry();
         hdmi.identity = null;
         hdmi.display = -1;
-        hdmi.failedReads = hdmi.modeReads = hdmi.libraryReads = 0;
-        hdmi.modeDone = false;
+        hdmi.failedReads = hdmi.modeReadsLeft = hdmi.libraryReads = 0;
+        hdmi.receipt=null;
         generation++;
     }
     private void cancelRetry() {
@@ -205,15 +217,18 @@ public final class CoreService implements AutoCloseable {
             set(State.IDLE, "no physical HDMI",s,Action.NONE,0);
             return;
         }
+        // Mode verification and foreground/handoff are independent. A fresh observation can prove
+        // physical success on any foreground, but cannot authorize a write unless its task proof passed.
+        boolean tick=hdmi.retry==null;
+        reconcileMode(s,tick);
         if (s.frontend() == Frontend.UNKNOWN) {
             retryObservation("HDMI task observation uncertain", s);
             return;
         }
         hdmi.failedReads = 0;
         if (s.frontend() != Frontend.EMPTY) {
-            cancelRetry();
+            if(hdmi.modeReadsLeft>0)scheduleRetry();else cancelRetry();
             hdmi.libraryReads = 0;
-            hdmi.modeDone |= hdmi.modeReads > 0;
             switch (s.frontend()) {
                 case GAME -> set(State.GAMING,"game protected",s,Action.NONE,0);
                 case LIBRARY -> set(State.READY,"Peanuts library on TV; fullscreen not verified",s,Action.NONE,0);
@@ -221,45 +236,78 @@ public final class CoreService implements AutoCloseable {
             }
             return;
         }
-        if (hdmi.retry != null) return;
         if (hdmi.libraryReads > 0) {
+            if(!tick)return;
             if (++hdmi.libraryReads <= 3) { scheduleRetry(); return; }
             hdmi.libraryReads = 0;
+            if(hdmi.modeReadsLeft>0)scheduleRetry();
             set(State.DEGRADED,"library not observed on TV",s,Action.NONE,0);
             return;
         }
-        // Read physical output first. No vendor preparation or logical override at native 1080p.
-        if (!hdmi.modeDone && physicalModeEligible(s)) {
-            if (hdmi.modeReads == 0) {
-                hdmi.modeReads = 1;
-                set(State.CONFIGURING,"requesting physical 1080p60",s,Action.PREFER_HDMI_MODE,1);
-                // An automatic request must be scoped to this display: a global hotplug
-                // selector cannot distinguish a replug from swapping to a different monitor.
-                if (platform.runRequested()) {
-                    try { platform.perform(Action.PREFER_HDMI_MODE, s); }
-                    catch (Exception ignored) { /* Only the physical readback determines the result. */ }
-                }
-                scheduleRetry();
-                return;
-            }
-            if (++hdmi.modeReads <= 3) { scheduleRetry(); return; }
+        if (hdmi.modeReadsLeft>0) {
+            scheduleRetry();
+            set(State.CONFIGURING,"checking actual TV mode",s,Action.PREFER_HDMI_MODE,1);
+            return;
         }
-        // Not qualifying yet is not an attempt. A later physical 4K mode in the
-        // same idle HDMI connection may qualify, but a previous attempt is never repeated.
-        hdmi.modeDone |= hdmi.modeReads > 0;
-        String reason = s.hdmi().physical1080p60() ? "physical 1080p60"
-            : !s.hdmi().physicalUhd4k() ? "retaining non-4K TV mode"
-            : hdmi.modeReads == 0 ? "4K TV has no eligible 1080p60 request"
-            : "retaining actual TV mode";
-        set(State.READY,reason,s,Action.NONE,0);
+        cancelRetry();
+        set(State.READY, "physical TV observed",s,Action.NONE,0);
+    }
+
+    private void reconcileMode(Snapshot s,boolean tick) {
+        // TARGET_CHANGED is issued only before any write. Rearm only after an independently observed
+        // non-4K physical mode, never on a callback or on a possibly submitted request.
+        if(hdmi.receipt==ModeStatus.TARGET_CHANGED && !s.hdmi().physicalUhd4k()){
+            hdmi.receipt=null;hdmi.modeReadsLeft=0;
+        }
+        if(s.hdmi().physical1080p60()){
+            hdmi.modeReadsLeft=0;
+            return;
+        }
+        if(hdmi.receipt!=null){
+            // Callback storms can show success immediately but do not consume the timed read budget.
+            if(tick && hdmi.modeReadsLeft>0)hdmi.modeReadsLeft--;
+            return;
+        }
+        if(!physicalModeEligible(s) || !platform.runRequested())return;
+        hdmi.receipt=ModeStatus.REQUESTING;
+        set(State.CONFIGURING,"checking 1080p60 preference",s,Action.PREFER_HDMI_MODE,1);
+        try {
+            hdmi.receipt=switch(platform.requestPhysicalMode(s)){
+                case SUBMITTED -> ModeStatus.REQUESTED;
+                case ALREADY_PREFERRED -> ModeStatus.ALREADY_PREFERRED;
+                case TARGET_CHANGED -> ModeStatus.TARGET_CHANGED;
+            };
+        } catch(ModeBlocked blocked){hdmi.receipt=ModeStatus.REQUEST_BLOCKED;}
+          catch(Exception failure){hdmi.receipt=ModeStatus.REQUEST_FAILED;}
+        // A preference receipt (even successful) is never proof of actual output. Exceptions may follow a write.
+        hdmi.modeReadsLeft=3;
     }
     private void retryObservation(String reason,Snapshot s){
         if(hdmi.failedReads>=3){cancelRetry();hdmi.libraryReads=0;set(State.DEGRADED,reason,s,Action.NONE,hdmi.failedReads);return;}
         if(hdmi.retry==null||hdmi.retry.isDone()){hdmi.failedReads++;scheduleRetry();}
         set(State.RECOVERING,reason,s,Action.NONE,hdmi.failedReads);
     }
+    /** Project the retained receipt onto the actual same-session snapshot; never dispatch or change timers. */
+    private ModeStatus reportMode(Snapshot s) {
+        if(s==null || !s.available() || hdmi.identity==null || !hdmi.identity.equals(s.hdmi().sessionKey()))return ModeStatus.UNKNOWN;
+        if(s.hdmi().physical1080p60())return hdmi.receipt==ModeStatus.REQUESTED || hdmi.receipt==ModeStatus.ALREADY_PREFERRED
+            ?ModeStatus.VERIFIED:ModeStatus.PHYSICAL_1080P60;
+        if(!s.hdmi().physicalUhd4k())return ModeStatus.NON_4K;
+        if(hdmi.receipt!=null){
+            if(hdmi.modeReadsLeft>0)return hdmi.receipt;
+            return switch(hdmi.receipt){
+                case REQUESTED -> ModeStatus.NOT_APPLIED;
+                case ALREADY_PREFERRED -> ModeStatus.PREFERENCE_NOT_APPLIED;
+                default -> hdmi.receipt;
+            };
+        }
+        if(!near60(s.hdmi().preferred1080Hz()))return ModeStatus.NO_TARGET;
+        if(!physicalModeEligible(s))return ModeStatus.PROTECTED;
+        return ModeStatus.UNKNOWN; // eligible fresh snapshot received outside reconcile; no request yet
+    }
     private void set(State state, String reason, Snapshot s, Action action, int count) {
-        status = new Status(state, reason, s, action, count, generation,active?Lifecycle.RUNNING:state==State.STOPPED?Lifecycle.STOPPED:Lifecycle.CLEANUP_REQUIRED);
+        status = new Status(state, reason, s, action, count, generation,active?Lifecycle.RUNNING:state==State.STOPPED?Lifecycle.STOPPED:Lifecycle.CLEANUP_REQUIRED,
+            reportMode(s));
         try{platform.statusChanged();}catch(RuntimeException ignored){}
     }
     @Override public void close() {

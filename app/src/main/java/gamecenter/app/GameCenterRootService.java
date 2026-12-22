@@ -104,17 +104,20 @@ public final class GameCenterRootService extends RootService {
             b.putLong("generation",state.generation());
             b.putString("state", state.state().name());
             b.putString("reason", state.reason());
+            b.putString("physicalModeStatus",state.mode().name());
             b.putString("pending", state.pending().name());
             var observation=state.observation();
             b.putString("tvFocus",observation==null?"UNKNOWN":observation.focus().name());
             b.putString("frontend",observation==null?"UNKNOWN":observation.frontend().name());
-            if(state.observation()==null) {
-                b.putBoolean("hdmiKnown",false);
-                b.remove("physicalHdmi");
-                b.remove("logicalHdmi");
-                b.remove("physical1080p60");
-                b.putString("frontend","UNKNOWN");
+            if(observation!=null && observation.hdmi()!=null) {
+                // Do not pair a cached receipt with a newer DiagnosticPlatform probe on another thread.
+                var d=observation.hdmi();
+                b.putString("physicalHdmi",d.physicalWidth()+"x"+d.physicalHeight()+" @ "+d.physicalHz()+"Hz");
+                b.putBoolean("physical1080p60",d.physical1080p60());
+            } else {
+                b.remove("physicalHdmi");b.remove("logicalHdmi");b.remove("physical1080p60");
             }
+            b.putBoolean("hdmiKnown",observation!=null && observation.displayKnown());
             return b;
         } catch(TaskTimeout e){return taskError(e.id,e.state,"operation timeout; check status before retry");}
         catch (Exception e) {
