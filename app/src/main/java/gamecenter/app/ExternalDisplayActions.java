@@ -26,7 +26,11 @@ final class ExternalDisplayActions {
         return best;
     }
     static ModeReceipt preferPhysicalMode(DisplayManager manager,CorePolicy.Snapshot expected,DisplayResourceJournal journal,java.util.function.BooleanSupplier running) throws Exception {
-        if(Process.myUid()!=0||manager==null||!CorePolicy.physicalModeEligible(expected))
+        return preferPhysicalMode(manager,expected,journal,running,false);
+    }
+    static ModeReceipt preferPhysicalMode(DisplayManager manager,CorePolicy.Snapshot expected,DisplayResourceJournal journal,
+            java.util.function.BooleanSupplier running,boolean manual) throws Exception {
+        if(Process.myUid()!=0||manager==null||!(manual?CorePolicy.manualModeEligible(expected):CorePolicy.physicalModeEligible(expected)))
             throw new ModeBlocked();
         var target=new SystemObservation.Hdmi(expected.hdmi().id(),expected.hdmi().uniqueId());
         var identity=new SystemObservation.Displays(true,target);
@@ -39,7 +43,7 @@ final class ExternalDisplayActions {
         if(!CorePolicy.near60(rate))throw new IllegalStateException("1080p60 not advertised");
         Display.Mode mode=display.getMode();
         if(mode.getPhysicalWidth()==1920&&mode.getPhysicalHeight()==1080&&CorePolicy.near60(mode.getRefreshRate()))return ModeReceipt.TARGET_CHANGED;
-        if (!CorePolicy.isUhd4k(mode.getPhysicalWidth(),mode.getPhysicalHeight())) return ModeReceipt.TARGET_CHANGED;
+        if(mode.getPhysicalWidth()!=expected.hdmi().physicalWidth()||mode.getPhysicalHeight()!=expected.hdmi().physicalHeight())return ModeReceipt.TARGET_CHANGED;
         // Explicit per-display preference only. Android can persist it for this display.
         String value=DisplayResourceJournal.readValue(DisplayResourceJournal.Kind.PREFERRED,target.id());
         if(value!=null){
@@ -59,7 +63,7 @@ final class ExternalDisplayActions {
         journal.apply(target,DisplayResourceJournal.Kind.PREFERRED,value,"1920 1080 "+Float.toString(rate),()->{
             if(!running.getAsBoolean())throw new ModeBlocked();
             requireSafe(target,expected.frontend());
-            if(!unchangedMode(manager,expected))throw new IllegalStateException("physical 4K mode changed before write");
+            if(!unchangedMode(manager,expected))throw new IllegalStateException("physical mode changed before write");
         });
         return ModeReceipt.SUBMITTED;
     }
@@ -73,7 +77,7 @@ final class ExternalDisplayActions {
         Display d = displays.getDisplay(expected.hdmi().id());
         if (d == null || !d.isValid()) return false;
         Display.Mode mode = d.getMode();
-        return CorePolicy.isUhd4k(mode.getPhysicalWidth(),mode.getPhysicalHeight())
+        return mode.getPhysicalWidth()==expected.hdmi().physicalWidth()&&mode.getPhysicalHeight()==expected.hdmi().physicalHeight()
             && CorePolicy.near60(preferredRate(d));
     }
 

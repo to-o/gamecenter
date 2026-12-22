@@ -16,8 +16,8 @@ final class HdmiModeController {
     private static final String KEY="vendor.display.hdmi_cfg_idx";
     private static final String TARGET="1920:1080:60:5";
     // Reserved for an explicit same-display replug flow; never used for automatic policy.
-    // The selector for both profiles was independently verified using DRM, not a mode index.
-    private static final String VALIDATED_EDID_SONY="bb5ea9c16dade56a95bd7b6579887d50f08bac7a6353a15b1018bb85b903f6e4";
+    // The timing flags were independently verified using DRM, not a mode index.
+
     private static final String VALIDATED_EDID_HISENSE="a2a2d008afe74e08e18caa085ceaf4522af88369aad763a3c2b28665395ac968";
     private final AtomicFile journal=new AtomicFile(new File("/data/adb/gamecenter-hdmi-mode.json"));
     private record Saved(String boot, String previous) {}
@@ -68,44 +68,159 @@ final class HdmiModeController {
         if(previous!=null&&!previous.isEmpty())throw new IOException("invalid prior value");
         return new Saved(savedBoot,previous);
     }
-    private void save(String previous) throws Exception {
-        byte[] data=new JSONObject().put("version",1).put("boot",boot())
-            .put("previous",previous==null?JSONObject.NULL:previous).toString().getBytes(StandardCharsets.UTF_8);
-        FileOutputStream out=journal.startWrite();
-        try{out.write(data);journal.finishWrite(out);}
-        catch(Exception e){journal.failWrite(out);throw e;}
-    }
-    boolean prepare(DisplayResourceJournal.Guard requireSameIdle4k) throws Exception {
+    private static final File DIR=new File("/data/adb/gamecenter-hdmi-manual");
+    private static final String UUID="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+    private static final String OWNER=UUID+" "+UUID+" [AE] (ready|writing|armed)";
+    private static final File OWNER_FILE=new File(DIR,"owner");
+
+    boolean compatibleHisense() throws Exception {
         if(!supported())return false;
-        Saved saved=load();
-        String current=read();
-        // Preserve an already configured external value, but never claim its ownership.
-        // Without a connected EDID we cannot verify a new television's selector.
         var drm=DrmInventory.connected();
-        if(drm==null||!drm.resolutions().contains("1920x1080")
-            ||!(VALIDATED_EDID_SONY.equals(drm.edidSha256())
-                ||(VALIDATED_EDID_HISENSE.equals(drm.edidSha256())&&"card0-DP-1".equals(drm.name()))))
-            return false;
-        requireSameIdle4k.check();
-        if(saved!=null){
-            if(!saved.boot().equals(boot())||!TARGET.equals(current))journal.delete();
-            else return true;
-        }
-        if(TARGET.equals(current))return true; // external/manual setting: not ours
-        if(current!=null&&!current.isEmpty())return false;
-        save(current);
-        try {
-            requireSameIdle4k.check();
-            if(!drm.equals(DrmInventory.connected())||!Objects.equals(current,read())){
-                journal.delete();
-                return false;
-            }
-        } catch(Exception e){journal.delete();throw e;}
-        command("/system/bin/setprop",KEY,TARGET);
-        return TARGET.equals(read());
+        return drm!=null && "card0-DP-1".equals(drm.name())
+            && VALIDATED_EDID_HISENSE.equals(drm.edidSha256()) && drm.resolutions().contains("1920x1080");
     }
-    boolean restore() throws Exception {
+
+    /*
+     * Sole writer of the manual selector. The detached, short-lived worker holds a kernel
+     * lock across prepare -> set -> restore. No permanent polling, Android alarms or boot hooks.
+     * The per-lease token, boot ID and original absent/empty state are published BEFORE mutation.
+     * ARGUMENTS come only from constants/validated records; no shell evaluation of device data.
+     */
+    private static final String WORKER="""
+        PATH=/system/bin; export PATH; umask 077
+        dir=$1; token=$2; bid=$3; key=$4; target=$5; edid=$6; op=$7
+        cd "$dir" || exit 3
+        # Android mksh closes custom FDs on external exec. fd 0 is inherited by flock;
+        # the worker retains that same open-file description. All reads redirect explicitly.
+        exec 0>lock || exit 3
+        toybox flock -n 0 || exit 4
+        line() { cat owner 2>/dev/null; }
+        phase() { printf '%s %s %s %s\n' "$bid" "$token" "$prev" "$1" > owner.tmp && mv -f owner.tmp owner; }
+        property() {
+          props=$(timeout 3 getprop) || return 1
+          case "$props" in *"[ro.build.version.sdk]: [36]"*) ;; *) return 1;; esac
+          val=$(printf '%s\n' "$props" | sed -n 's/^\\[vendor\\.display\\.hdmi_cfg_idx\\]: \\[\\(.*\\)\\]$/P:\\1/p') || return 1
+          case "$val" in '') prop=A;; P:) prop=E;; "P:$target") prop=T;; *) prop=X;; esac
+        }
+        # Never synthesize a missing property after HWC consumed it or overwrite an outsider's value.
+        undo() {
+          l=$(line) || return 1
+          case "$l" in "$bid $token $prev ready") ;;
+            "$bid $token $prev writing"|"$bid $token $prev armed")
+              actual_boot=$(cat /proc/sys/kernel/random/boot_id) && [ -n "$actual_boot" ] || return 1
+              if [ "$actual_boot" = "$bid" ]; then
+                property || return 1
+                if [ "$prop" = T ]; then
+                  case "$prev" in A) timeout 3 /product/bin/resetprop --delete "$key" || return 1;;
+                                  E) timeout 3 setprop "$key" "" || return 1;; *) return 1;; esac
+                  property && [ "$prop" = "$prev" ] || return 1
+                fi
+              fi;;
+            *) return 1;;
+          esac
+          rm -f "go-$token" "stop-$token" owner || return 1
+        }
+        if [ "$op" = recover ]; then
+          [ -f owner ] || exit 0
+          read -r b t prev stage < owner || exit 5
+          [ "$b" = "$bid" ] && [ "$t" = "$token" ] || exit 0
+          case "$prev" in A|E) ;; *) exit 5;; esac
+          undo; exit $?
+        fi
+        [ "$op" = arm ] && [ ! -e owner ] || exit 6
+        [ -x /product/bin/resetprop ] && [ -x /system/bin/setprop ] || exit 6
+        [ "$(cat /proc/sys/kernel/random/boot_id)" = "$bid" ] || exit 6
+        read -r me comm state ppid grp sid rest < /proc/$$/stat || exit 6
+        [ "$me" = "$$" ] && [ "$sid" = "$$" ] && [ "$grp" = "$$" ] || exit 6
+        property || exit 6
+        case "$prop" in A|E) prev=$prop;; *) exit 6;; esac
+        phase ready || exit 7
+        trap 'undo' EXIT
+        trap 'exit 1' HUP INT TERM
+        now() { read -r up rest < /proc/uptime && sec=${up%%.*}; }
+        now || exit 7; end=$((sec+16))
+        while [ ! -f "go-$token" ]; do
+          [ ! -e "stop-$token" ] && now && [ "$sec" -lt "$end" ] && sleep 0.1 || exit 7
+        done
+        link=/sys/class/drm/card0-DP-1
+        [ "$(cat "$link/status")" = connected ] || exit 8
+        digest=$(timeout 2 sha256sum "$link/edid") && [ "${digest%% *}" = "$edid" ] || exit 8
+        property && [ "$prop" = "$prev" ] && [ ! -e "stop-$token" ] || exit 8
+        game=$(timeout 2 pidof dev.nxnative.android.peanuts:game 2>&1); rc=$?
+        [ "$rc" -eq 1 ] && [ -z "$game" ] || exit 8
+        now || exit 8; end=$((sec+60))
+        phase writing && timeout 3 setprop "$key" "$target" && property && [ "$prop" = T ] && phase armed || exit 8
+        while [ ! -e "stop-$token" ] && now && [ "$sec" -lt "$end" ]; do sleep 1 || exit 9; done
+        exit 0
+        """;
+    private static String owner() throws Exception {
+        try(FileInputStream f=new FileInputStream(OWNER_FILE)){
+            String s=new String(f.readNBytes(160),StandardCharsets.US_ASCII).trim();
+            if(!s.matches(OWNER))throw new IOException("invalid manual HDMI journal");
+            return s;
+        }catch(FileNotFoundException e){if(OWNER_FILE.exists())throw e;return null;}
+    }
+    private static boolean waitFor(String bid,String token,String phase,long ms) throws Exception {
+        long until=android.os.SystemClock.elapsedRealtime()+ms;
+        do{
+            String s=owner();
+            boolean ours=s!=null && s.startsWith(bid+" "+token+" ");
+            if(phase==null?!ours:(ours && s.endsWith(" "+phase)))return true;
+            Thread.sleep(60);
+        }while(android.os.SystemClock.elapsedRealtime()<until);
+        return false;
+    }
+    private static String[] worker(String bid,String token,String op){
+        return new String[]{"/system/bin/sh","-c",WORKER,"gamecenter-hdmi-lease",
+            DIR.getPath(),token,bid,KEY,TARGET,VALIDATED_EDID_HISENSE,op};
+    }
+    private static boolean cancel(String bid,String token) throws Exception {
+        File stop=new File(DIR,"stop-"+token);
+        stop.createNewFile();
+        try{
+            // If the worker died, flock is released; a token-checked recovery can take its place.
+            for(int i=0;i<2;i++){
+                try{command(worker(bid,token,"recover"));}catch(IOException busy){/* worker may own lock */}
+                if(waitFor(bid,token,null,1600))return true;
+            }
+            return false;
+        } finally {if(!Objects.toString(owner(),"").startsWith(bid+" "+token+" ")){stop.delete();new File(DIR,"go-"+token).delete();}}
+    }
+    static final class CleanupUnverified extends IOException {}
+    synchronized boolean armSameTv(DisplayResourceJournal.Guard idle4k) throws Exception {
+        if(!compatibleHisense() || load()!=null)return false;
+        if(!DIR.isDirectory() && !DIR.mkdir())return false;
+        android.system.Os.chmod(DIR.getPath(),0700);
+        if(owner()!=null)return false;
+        idle4k.check();
+        String bid=boot(), token=java.util.UUID.randomUUID().toString();
+        // Launcher must EXIT first. A session leader with detached I/O then owns the deadline,
+        // independent of the root service process, the UI, USB, ADB and the cable.
+        String[] args=worker(bid,token,"arm");
+        String[] launch=new String[args.length+4];
+        launch[0]="/system/bin/sh"; launch[1]="-c";
+        launch[2]="/system/bin/setsid \"$@\" </dev/null >/dev/null 2>&1 &"; launch[3]="launch";
+        System.arraycopy(args,0,launch,4,args.length);
+        command(launch);
+        if(!waitFor(bid,token,"ready",2200))return false; // before GO the worker cannot write
+        boolean armed=false;
+        try{
+            idle4k.check();
+            if(!compatibleHisense())return false;
+            if(!new File(DIR,"go-"+token).createNewFile())return false;
+            armed=waitFor(bid,token,"armed",3200);
+            return armed;
+        }finally{if(!armed&&!cancel(bid,token))throw new CleanupUnverified();}
+    }
+    synchronized boolean finishManual() throws Exception {
         if(Process.myUid()!=0)return false;
+        String s=owner();if(s==null)return true;
+        String[] f=s.split(" ");
+        return cancel(f[0],f[1]);
+    }
+    synchronized boolean restore() throws Exception {
+        if(!finishManual())return false;
+        // Compatibility with the old v1 journal; never create a v1 journal for a new lease.
         Saved saved=load();
         if(saved==null)return true;
         if(!saved.boot().equals(boot())){journal.delete();return true;}

@@ -37,6 +37,14 @@ public final class CorePolicy {
     }
     public static boolean isUhd4k(int width,int height) { return width==3840 && height==2160; }
     public static boolean near60(float hz) { return Float.isFinite(hz) && hz >= 59.9f && hz <= 60.1f; }
+    public static boolean isQhd(int width,int height){return width==2560 && height==1440;}
+    /** Explicit user choice only. Do not broaden the automatic UHD-only guard. */
+    public static boolean manualModeEligible(Snapshot s) {
+        return s!=null && s.available() && s.safeModeTask()
+            && (s.frontend()==Frontend.EMPTY||s.frontend()==Frontend.LIBRARY)
+            && (s.hdmi().physicalUhd4k()||isQhd(s.hdmi().physicalWidth(),s.hdmi().physicalHeight()))
+            && near60(s.hdmi().preferred1080Hz());
+    }
     public static boolean physicalModeEligible(Snapshot s) {
         return s.available() && s.safeModeTask() && (s.frontend() == Frontend.EMPTY || s.frontend() == Frontend.LIBRARY)
             && s.hdmi().physicalUhd4k()

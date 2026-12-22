@@ -28,8 +28,8 @@ public final class MainActivity extends Activity {
     private ControlCenterView dashboard;
     private DeviceMonitor monitor;
     private CoolerReader cooler;
-    private Button connect, refresh, stop, library, restart;
-    private enum Request { START, STATUS, CACHED, FOCUS_READ, OPEN_LIBRARY, RETURN_FOCUS }
+    private Button connect, refresh, stop, library, restart, mode1080;
+    private enum Request { START, STATUS, CACHED, FOCUS_READ, OPEN_LIBRARY, RETURN_FOCUS, MANUAL_1080, CONFIRM_REPLUG }
     private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean visible, cacheInFlight;
     private Bundle lastSnapshot;
@@ -125,6 +125,7 @@ public final class MainActivity extends Activity {
         library = dashboard.action("library", "在电视打开花生", v -> query(switch(homeAction(lastSnapshot)){
             case OPEN -> Request.OPEN_LIBRARY; case RETURN -> Request.RETURN_FOCUS; default -> Request.FOCUS_READ;
         }));
+        mode1080 = dashboard.action("mode", "切换 1080p60", v -> select1080());
         restart = dashboard.action("restart", "重启核心", v -> stopForRestart(true));
         stop = dashboard.action("stop", "停止并恢复输出", v -> stop());
         output = dashboard.message();
@@ -153,11 +154,31 @@ public final class MainActivity extends Activity {
         library.setEnabled(blocked==null);
         library.setStateDescription(blocked);
         dashboard.libraryAvailability(blocked==null);
+        boolean modeReady=remote!=null&&compatible&&!busy&&!restartPending&&!awaitingLibrary&&lastSnapshot!=null
+            && lastSnapshot.getBoolean("manual1080") && !"QUEUED_OR_RUNNING".equals(lastSnapshot.getString("taskState"))
+            && switch(lastSnapshot.getString("physicalModeStatus","")){
+                case "REQUESTING","REQUESTED","ALREADY_PREFERRED","REPLUG_ARMED","REPLUG_CLEANUP_FAILED" -> false; default -> true;};
+        mode1080.setVisibility(modeReady?View.VISIBLE:View.GONE);
+        mode1080.setEnabled(modeReady);
         restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0);
         stop.setEnabled(!busy && !restartPending);
         dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), confirmedStopped);
         if(remote==null){lastSnapshot=null;awaitingLibrary=false;focusReadPending=false;}
         drainFocusRead();
+    }
+    private void select1080(){
+        Bundle selected=lastSnapshot;
+        if(selected==null||!selected.getBoolean("manual1080")||busy||!compatible)return;
+        if(!selected.getBoolean("manualReplug")){query(Request.MANUAL_1080);return;}
+        final long selectedSession=selected.getLong("generation",-1), selectedBinding=generation;
+        new android.app.AlertDialog.Builder(this).setTitle("让这台电视重新握手？")
+            .setMessage("系统已请求 1080p60，但电视仍输出 4K。确认后请在 60 秒内拔插同一台电视的 HDMI，不要换屏。握手完成或等待到期后会清理临时设置。")
+            .setNegativeButton("取消",null).setPositiveButton("准备拔插",(dialog,button)->{
+                if(selectedBinding==generation && lastSnapshot!=null
+                    && selectedSession==lastSnapshot.getLong("generation",-1) && lastSnapshot.getBoolean("manualReplug"))
+                    query(Request.CONFIRM_REPLUG);
+                else output.setText("连接或电视状态已变，请重新选择。");
+            }).show();
     }
     private String libraryBlockedBy() {
         if (busy || restartPending || awaitingLibrary) return "正在处理上一项操作";
@@ -272,6 +293,7 @@ public final class MainActivity extends Activity {
                     case STATUS -> service.getStatus(compatible);
                     case CACHED -> service.getStatus(false);
                     case FOCUS_READ -> service.execute("READ_TV_FOCUS",targetGeneration);
+                    case MANUAL_1080, CONFIRM_REPLUG -> service.execute(request.name(),targetGeneration);
                     case RETURN_FOCUS -> service.execute("RETURN_FOCUS",targetGeneration);
                     case OPEN_LIBRARY -> service.execute("OPEN_LIBRARY",targetGeneration);
                     default -> service.execute(request.name(),-1);
@@ -314,6 +336,8 @@ public final class MainActivity extends Activity {
                         awaitingLibrary=libraryPending(result);
                         if(!awaitingLibrary)output.setText(libraryReceipt(result));
                         else if(!passive)output.setText("正在回读电视前台，请稍候。");
+                    } else if(request==Request.MANUAL_1080 || request==Request.CONFIRM_REPLUG) {
+                        output.setText(request==Request.CONFIRM_REPLUG?("REPLUG_ARMED".equals(result.getString("physicalModeStatus"))?"拔插方式已启用，请看电视模式卡片。":"未启用拔插方式；请以上方当前状态为准。"):"已检查切换请求；以上方实际输出为准。");
                     } else if(request==Request.START) {
                         output.setText("RUNNING".equals(result.getString("lifecycle"))
                             ? "核心已启动；电视与花生状态以上方为准。"

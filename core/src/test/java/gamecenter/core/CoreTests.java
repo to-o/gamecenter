@@ -54,6 +54,95 @@ public final class CoreTests {
         }while(System.nanoTime()<deadline);
         throw new AssertionError("expected "+mode+", got "+last);
     }
+    private static void testManualHdmi() throws Exception {
+        final class ManualFake extends Fake{
+            int selected,armed,finished,sink=1;
+            boolean approved=true,releaseOk=true,cleanupDisputed=false;
+            ManualFake(){super(snap(UHD,Frontend.LIBRARY));}
+            public CoreService.ModeReceipt requestManualPhysicalMode(Snapshot s){selected++;return CoreService.ModeReceipt.ALREADY_PREFERRED;}
+            public boolean prepareManualReplug(Snapshot s) throws CoreService.ReplugCleanupUnverified{if(cleanupDisputed)throw new CoreService.ReplugCleanupUnverified(new Exception("test"));if(approved)armed++;return approved;}
+            public boolean finishManualReplug(){finished++;return releaseOk;}
+            public int replugSink(Snapshot s){return s.hdmi()==null?0:sink;}
+        }
+        ManualFake f=new ManualFake();
+        try(CoreService c=new CoreService(f,15,250)){
+            long gen=cmd(c,START).generation();
+            awaitMode(c,CoreService.ModeStatus.NOT_APPLIED);
+            check(f.armed==0,"auto never arms compatibility selector");
+            c.submit(MANUAL_1080,gen).get(3,TimeUnit.SECONDS);
+            awaitMode(c,CoreService.ModeStatus.PREFERENCE_NOT_APPLIED);
+            check(f.selected==1 && f.armed==0,"explicit retry dispatches once; preference is not physical success");
+            for(var blocked:new Snapshot[]{snap(UHD,Frontend.GAME),snap(UHD,Frontend.UNKNOWN),snap(UHD,Frontend.OTHER),
+                snap(HD,Frontend.EMPTY),snap(null,Frontend.EMPTY),snap(new Display(6,"physical:test",3440,1440,60,60),Frontend.EMPTY),
+                snap(new Display(7,"physical:other",3840,2160,30,60),Frontend.EMPTY),
+                snap(new Display(6,"physical:test",3840,2160,30,0),Frontend.EMPTY),
+                new Snapshot(true,true,true,true,UHD,Frontend.LIBRARY,TvHandoff.Focus.TV,false)}){
+                f.snapshot=blocked;
+                for(var op:new CoreService.Command[]{MANUAL_1080,CONFIRM_REPLUG}){
+                    try{c.submit(op,gen).get();throw new AssertionError("unsafe selection accepted");}
+                    catch(ExecutionException expected){check(f.selected==1 && f.armed==0,"fresh state rejects "+op+" "+blocked.frontend());}
+                }
+            }
+            f.snapshot=snap(UHD,Frontend.LIBRARY);
+            try{c.submit(CONFIRM_REPLUG,gen-1).get();throw new AssertionError("stale generation");}
+            catch(ExecutionException expected){check(f.armed==0,"dialog's stale generation cannot arm");}
+            f.approved=false;
+            check(c.submit(CONFIRM_REPLUG,gen).get().mode()==CoreService.ModeStatus.REPLUG_BLOCKED
+                && f.armed==0,"unsupported sink cannot arm and never prompts unplug");
+            f.approved=true;
+            check(c.submit(CONFIRM_REPLUG,gen).get().mode()==CoreService.ModeStatus.REPLUG_ARMED,"explicit same-TV handshake needs physical readback");
+            try{c.submit(CONFIRM_REPLUG,gen).get();throw new AssertionError("duplicate arm");}
+            catch(ExecutionException expected){check(f.armed==1,"no overlapping compatibility windows");}
+            awaitMode(c,CoreService.ModeStatus.REPLUG_EXPIRED);
+            check(f.finished==1&&f.selected==1,"timeout releases window without resubmission");
+            c.submit(CONFIRM_REPLUG,gen).get();
+            c.onDisplayRemoved(UHD.id());
+            f.snapshot=snap(null,Frontend.EMPTY); observed(c);
+            check(f.finished==1,"expected unplug may await same television");
+            f.snapshot=snap(new Display(9,"physical:test",1920,1080,60,60),Frontend.LIBRARY);
+            check(observed(c).observation().hdmi().physical1080p60()&&f.finished==2,"verified same-TV replug releases immediately, new display id");
+        }
+        ManualFake qhd=new ManualFake(); qhd.snapshot=snap(new Display(6,"physical:qhd",2560,1440,60,60),Frontend.LIBRARY);
+        try(CoreService c=new CoreService(qhd,12,250)){
+            long gen=cmd(c,START).generation();
+            check(cmd(c,STATUS).mode()==CoreService.ModeStatus.NON_4K&&qhd.calls.get()==0,"QHD untouched until explicit button press");
+            c.submit(MANUAL_1080,gen).get();
+            awaitMode(c,CoreService.ModeStatus.PREFERENCE_NOT_APPLIED);
+            check(qhd.selected==1 && qhd.calls.get()==0,"manual QHD request once; no false physical success");
+            try{c.submit(CONFIRM_REPLUG,gen).get();throw new AssertionError("QHD vendor lease");}
+            catch(ExecutionException expected){check(qhd.armed==0,"QHD never arms global selector");}
+            qhd.snapshot=snap(new Display(6,"physical:qhd",1920,1080,60,60),Frontend.LIBRARY);
+            check(observed(c).mode()==CoreService.ModeStatus.VERIFIED,"manual QHD switch requires matching physical 1080p60 readback");
+        }
+        ManualFake disputed=new ManualFake();disputed.cleanupDisputed=true;
+        try(CoreService c=new CoreService(disputed,12,250)){
+            long gen=cmd(c,START).generation();awaitMode(c,CoreService.ModeStatus.NOT_APPLIED);
+            check(c.submit(CONFIRM_REPLUG,gen).get().mode()==CoreService.ModeStatus.REPLUG_CLEANUP_FAILED,
+                "indeterminate arm never prompts replug and surfaces rollback failure");
+        }
+        ManualFake failed=new ManualFake();
+        try(CoreService c=new CoreService(failed,10,500)){
+            long gen=cmd(c,START).generation();awaitMode(c,CoreService.ModeStatus.NOT_APPLIED);
+            c.submit(CONFIRM_REPLUG,gen).get();failed.releaseOk=false;
+            failed.snapshot=snap(new Display(9,"physical:test",1920,1080,60,60),Frontend.LIBRARY);
+            var result=observed(c);
+            check(result.observation().hdmi().physical1080p60() && result.mode()==CoreService.ModeStatus.REPLUG_CLEANUP_FAILED,
+                "actual 1080 never hides failed lease cleanup, including on new display id");
+            c.onDisplayRemoved(9);failed.snapshot=snap(null,Frontend.EMPTY);
+            check(observed(c).mode()==CoreService.ModeStatus.REPLUG_CLEANUP_FAILED,"cleanup warning survives unplug");
+        }
+        for(boolean changed:new boolean[]{true,false}){
+            ManualFake x=new ManualFake();
+            try(CoreService c=new CoreService(x,12,500)){
+                long gen=cmd(c,START).generation();awaitMode(c,CoreService.ModeStatus.NOT_APPLIED);
+                c.submit(CONFIRM_REPLUG,gen).get();
+                if(changed){x.sink=-1;x.snapshot=snap(new Display(8,"physical:other",2560,1440,60,60),Frontend.EMPTY);
+                    observed(c);
+                }else cmd(c,STOP);
+                check(x.finished==1&&x.armed==1,"cancel once on "+(changed?"different connected sink":"manual stop"));
+            }
+        }
+    }
     private static void testHdmiReconcile() throws Exception {
         // One known Hisense-like session: empty 1080 -> explicit handoff -> library at physical UHD@30.
         for(boolean failHandoff:new boolean[]{false,true}){
@@ -417,6 +506,7 @@ public final class CoreTests {
             check(awaitState(c,State.READY,2000).observation().hdmi().physical1080p60()&&standard.calls.get()==1,"standard physical fallback confirmed");
         }
         testHdmiReconcile();
+        testManualHdmi();
         Fake unknown=new Fake(snap(UHD,Frontend.UNKNOWN));
         try(CoreService c=new CoreService(unknown,20)){
             cmd(c,START);

@@ -27,6 +27,8 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     // Handler-thread hints only; never authorize actions from these caches.
     private final java.util.Map<Integer,DisplayHint> displayHints=new java.util.HashMap<>();
     private record DisplayHint(int mode,int state,int width,int height,int rotation,int flags) {}
+    private volatile String compatibleSession;
+    boolean compatibleSink(CorePolicy.Snapshot s){return s!=null && s.available() && s.hdmi().sessionKey().equals(compatibleSession);}
     private final String migrationNotice;
     void setStatusChanged(Runnable listener){statusChanged=listener;}
     @Override public void statusChanged(){
@@ -126,7 +128,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
             if(hdmi!=null){
                 try{String activity=SystemProbe.read(SystemProbe.Query.ACTIVITY);
                     front=SystemObservation.frontend(activity,hdmi.id());
-                    if(hdmi.physicalUhd4k() && CorePolicy.near60(hdmi.preferred1080Hz()))
+                    if((hdmi.physicalUhd4k() || CorePolicy.isQhd(hdmi.physicalWidth(),hdmi.physicalHeight())) && CorePolicy.near60(hdmi.preferred1080Hz()))
                         safeModeTask=SystemObservation.safePhysicalModeTarget(activity,hdmi.id(),front);
                 }
                 catch(Exception e){front=CorePolicy.Frontend.UNKNOWN;b.putString("observationError","activity: "+e.getClass().getSimpleName());}
@@ -147,8 +149,37 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         try{b.putInt("displayResources",displayResources.count());}catch(Exception e){b.putInt("displayResources",-1);}
         b.putLong("observedAt",System.currentTimeMillis());
         latest=b;
-        return new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,focus,safeModeTask);
+        var result=new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,focus,safeModeTask);
+        String compatible=null;
+        if(CorePolicy.physicalModeEligible(result)){
+            try{if(hdmiMode.compatibleHisense())compatible=hdmi.sessionKey();}catch(Exception ignored){}
+        }
+        compatibleSession=compatible;
+        return result;
     }
+    private boolean manualPermitted(){
+        KeyguardManager k=context.getSystemService(KeyguardManager.class);
+        return runRequested()&&k!=null&&!k.isKeyguardLocked();
+    }
+    @Override public CoreService.ModeReceipt requestManualPhysicalMode(CorePolicy.Snapshot s) throws Exception{
+        if(!manualPermitted())throw new CoreService.ModeBlocked();
+        return ExternalDisplayActions.preferPhysicalMode(displays,s,displayResources,this::manualPermitted,true);
+    }
+    @Override public boolean prepareManualReplug(CorePolicy.Snapshot s) throws Exception {
+        if(!CorePolicy.physicalModeEligible(s))return false;
+        var target=new SystemObservation.Hdmi(s.hdmi().id(),s.hdmi().uniqueId());
+        try{return hdmiMode.armSameTv(()->{
+            if(!manualPermitted()||!ExternalDisplayActions.unchangedMode(displays,s))
+                throw new CoreService.ModeBlocked();
+            ExternalDisplayActions.requireSafe(target,s.frontend());
+        });}catch(HdmiModeController.CleanupUnverified e){throw new CoreService.ReplugCleanupUnverified(e);}
+    }
+    @Override public int replugSink(CorePolicy.Snapshot s) throws Exception {
+        if(!s.displayKnown()||!s.systemReady()||!s.unlocked()||!s.dependencyReady())return -1;
+        if(s.hdmi()==null)return 0;
+        return hdmiMode.compatibleHisense()?1:-1;
+    }
+    @Override public boolean finishManualReplug() throws Exception {return hdmiMode.finishManual();}
     @Override public CoreService.ModeReceipt requestPhysicalMode(CorePolicy.Snapshot expected) throws Exception {
         if(!runRequested())throw new CoreService.ModeBlocked();
         return ExternalDisplayActions.preferPhysicalMode(displays,expected,displayResources,this::runRequested);

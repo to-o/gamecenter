@@ -1,5 +1,7 @@
 from pathlib import Path
 import re
+import sys
+import subprocess
 import xml.etree.ElementTree as ET
 
 root = Path(__file__).resolve().parents[1]
@@ -123,4 +125,17 @@ check('case RETURN -> Request.RETURN_FOCUS' in main and 'case RETURN_FOCUS -> se
       and "(focusOnly && plan.op()!=TvHandoff.Operation.FOCUS)" in handoff, "explicit focus cannot turn into launch or move")
 check("!lock.isKeyguardLocked()" in platform and "latest.plan().equals(expectedTask)" in handoff and
       "TvHandoff.verify(previous" in handoff, "all three user actions share protected post-action evidence")
-print("TOTAL PASS:", passed)
+check('case MANUAL_1080, CONFIRM_REPLUG -> service.execute(request.name(),targetGeneration)' in main
+      and 'selectedSession==lastSnapshot.getLong("generation",-1)' in main
+      and 'setPositiveButton("准备拔插"' in main, "manual switch and replug bind to the user's chosen session")
+check('case "CONFIRM_REPLUG" -> query(CoreService.Command.CONFIRM_REPLUG,true,expectedGeneration)' in root_service
+      and 'if(!manualPermitted())throw new CoreService.ModeBlocked();' in platform
+      and 'return ExternalDisplayActions.preferPhysicalMode(displays,s,displayResources,this::manualPermitted,true)' in platform,
+      "fixed session-bound Binder command; keyguard rechecked on manual standard writes")
+check('hdmiMode.armSameTv(' in platform and platform.count('hdmiMode.armSameTv(')==1
+      and platform.index('prepareManualReplug(')<platform.index('hdmiMode.armSameTv(')<platform.index('int replugSink(')
+      and 'ExternalDisplayActions.requireSafe(target,s.frontend());' in platform, "vendor preparation is isolated from automatic/in-game writes")
+print("TOTAL PASS:", passed, flush=True)
+# The real detached shell body is exercised against temporary mock data on Linux CI.
+if sys.platform.startswith("linux"):
+    subprocess.run([sys.executable, str(root/"tests/check-hdmi-manual-lease.py")], check=True)

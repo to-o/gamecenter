@@ -107,6 +107,11 @@ public final class GameCenterRootService extends RootService {
             b.putString("physicalModeStatus",state.mode().name());
             b.putString("pending", state.pending().name());
             var observation=state.observation();
+            boolean manualEligible=state.lifecycle()==CoreService.Lifecycle.RUNNING && observation!=null
+                && gamecenter.core.CorePolicy.manualModeEligible(observation);
+            b.putBoolean("manual1080",manualEligible);
+            b.putBoolean("manualReplug",manualEligible && platform.compatibleSink(observation)
+                && (state.mode()==CoreService.ModeStatus.NOT_APPLIED||state.mode()==CoreService.ModeStatus.PREFERENCE_NOT_APPLIED||state.mode()==CoreService.ModeStatus.REPLUG_EXPIRED||state.mode()==CoreService.ModeStatus.REPLUG_BLOCKED));
             b.putString("tvFocus",observation==null?"UNKNOWN":observation.focus().name());
             b.putString("frontend",observation==null?"UNKNOWN":observation.frontend().name());
             if(observation!=null && observation.hdmi()!=null) {
@@ -141,6 +146,8 @@ public final class GameCenterRootService extends RootService {
                 case "STOP" -> query(CoreService.Command.STOP);
                 case "OPEN_LIBRARY" -> query(CoreService.Command.OPEN_LIBRARY,true,expectedGeneration);
                 case "RETURN_FOCUS" -> query(CoreService.Command.RETURN_FOCUS,true,expectedGeneration);
+                case "MANUAL_1080" -> query(CoreService.Command.MANUAL_1080,true,expectedGeneration);
+                case "CONFIRM_REPLUG" -> query(CoreService.Command.CONFIRM_REPLUG,true,expectedGeneration);
                 case "READ_TV_FOCUS" -> query(CoreService.Command.READ_TV_FOCUS,false,expectedGeneration);
                 default -> throw new IllegalArgumentException("unsupported operation");
             };

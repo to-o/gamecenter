@@ -22,6 +22,11 @@ public final class CoreService implements AutoCloseable {
             perform(Action.PREFER_HDMI_MODE,expected);
             return ModeReceipt.SUBMITTED;
         }
+        // -1: wrong/unproven connected sink, 0: disconnected, 1: approved sink.
+        default int replugSink(Snapshot observed) throws Exception { return -1; }
+        default boolean finishManualReplug() throws Exception { return true; }
+        default ModeReceipt requestManualPhysicalMode(Snapshot expected) throws Exception { return requestPhysicalMode(expected); }
+        default boolean prepareManualReplug(Snapshot expected) throws Exception { return false; }
         void perform(Action action, Snapshot expected) throws Exception;
     }
     /** Thrown only by explicit pre-write guards, never inferred from an arbitrary platform exception. */
@@ -29,10 +34,14 @@ public final class CoreService implements AutoCloseable {
         private static final long serialVersionUID=1L;
         public ModeBlocked(){super("physical mode precondition failed");}
     }
+    public static final class ReplugCleanupUnverified extends Exception{
+        private static final long serialVersionUID=1L;
+        public ReplugCleanupUnverified(Exception cause){super("HDMI replug cleanup not verified",cause);}
+    }
     public enum ModeReceipt { SUBMITTED, ALREADY_PREFERRED, TARGET_CHANGED }
     public enum ModeStatus { UNKNOWN, PHYSICAL_1080P60, NON_4K, NO_TARGET, PROTECTED, REQUESTING, REQUESTED,
-        ALREADY_PREFERRED, VERIFIED, NOT_APPLIED, PREFERENCE_NOT_APPLIED, TARGET_CHANGED, REQUEST_BLOCKED, REQUEST_FAILED }
-    public enum Command { START, STOP, STATUS, OPEN_LIBRARY, RETURN_FOCUS, READ_TV_FOCUS }
+        ALREADY_PREFERRED, VERIFIED, NOT_APPLIED, PREFERENCE_NOT_APPLIED, TARGET_CHANGED, REQUEST_BLOCKED, REQUEST_FAILED, REPLUG_ARMED, REPLUG_BLOCKED, REPLUG_EXPIRED, REPLUG_CLEANUP_FAILED }
+    public enum Command { START, STOP, STATUS, OPEN_LIBRARY, RETURN_FOCUS, READ_TV_FOCUS, MANUAL_1080, CONFIRM_REPLUG }
     public enum Lifecycle { STOPPED, RUNNING, CLEANUP_REQUIRED }
     public record Status(State state, String reason, Snapshot observation, Action pending,
                          int attempts, long generation, Lifecycle lifecycle, ModeStatus mode) {}
@@ -45,9 +54,12 @@ public final class CoreService implements AutoCloseable {
         int failedReads, display = -1, modeReadsLeft, libraryReads;
         // Null means never dispatched. Latch before calling the platform: even an exception may follow a write.
         ModeStatus receipt;
+        boolean manualQhd;
     }
     private final HdmiSession hdmi=new HdmiSession();
-    private final long retryMillis;
+    private ScheduledFuture<?> replugDeadline;
+    private boolean replugCleanupFailed;
+    private final long retryMillis,replugMillis;
     private volatile boolean closed;
     private boolean active;
     private volatile long generation;
@@ -55,7 +67,12 @@ public final class CoreService implements AutoCloseable {
 
     public CoreService(Platform platform) { this(platform, 1000); }
     CoreService(Platform platform, long retryMillis) {
+        this(platform,retryMillis,60_000);
+    }
+    CoreService(Platform platform,long retryMillis,long replugMillis) {
         this.platform = Objects.requireNonNull(platform);
+        if(replugMillis<1)throw new IllegalArgumentException("replugMillis");
+        this.replugMillis=replugMillis;
         if (retryMillis < 1) throw new IllegalArgumentException("retryMillis");
         this.retryMillis = retryMillis;
         queue.setRemoveOnCancelPolicy(true);
@@ -89,6 +106,7 @@ public final class CoreService implements AutoCloseable {
                         }
                         case OPEN_LIBRARY, RETURN_FOCUS -> openLibrary(expectedGeneration,command==Command.RETURN_FOCUS);
                         case READ_TV_FOCUS -> {result.complete(inspectFocus(expectedGeneration));return;}
+                        case MANUAL_1080, CONFIRM_REPLUG -> manualMode(expectedGeneration,command==Command.CONFIRM_REPLUG);
                         case STATUS -> {}
                     }
                     result.complete(status);
@@ -109,6 +127,46 @@ public final class CoreService implements AutoCloseable {
         Status observed=new Status(previous.state(),previous.reason(),fresh,previous.pending(),previous.attempts(),generation,previous.lifecycle(),reportMode(fresh));
         if(expectedGeneration==generation)status=observed;
         return observed;
+    }
+    /** A user gesture may retry the once-per-session automatic request. Never rearm on a callback. */
+    private void manualMode(long expectedGeneration,boolean confirmedReplug) {
+        if (!active||closed||replugCleanupFailed||replugDeadline!=null||!platform.runRequested()||generation!=expectedGeneration||hdmi.identity==null
+                ||hdmi.modeReadsLeft!=0||hdmi.libraryReads!=0)
+            throw new IllegalStateException("stale HDMI selection or operation pending");
+        Snapshot s;
+        try{s=platform.observe();}catch(Exception e){throw new IllegalStateException("HDMI unavailable",e);}
+        if(!s.available()||!hdmi.identity.equals(s.hdmi().sessionKey())
+                || !(confirmedReplug?physicalModeEligible(s):manualModeEligible(s)))
+            throw new IllegalStateException("HDMI or foreground changed");
+        if(confirmedReplug){
+            ModeStatus before=reportMode(s);
+            if(before!=ModeStatus.NOT_APPLIED && before!=ModeStatus.PREFERENCE_NOT_APPLIED && before!=ModeStatus.REPLUG_EXPIRED && before!=ModeStatus.REPLUG_BLOCKED)
+                throw new IllegalStateException("ordinary request not yet verified");
+            try{
+                if(!platform.prepareManualReplug(s))throw new ModeBlocked();
+                hdmi.receipt=ModeStatus.REPLUG_ARMED;
+                replugDeadline=queue.schedule(()->{
+                    boolean original=hdmi.identity!=null&&hdmi.identity.equals(s.hdmi().sessionKey());
+                    finishReplug(original?ModeStatus.REPLUG_EXPIRED:null);
+                    if(active&&!closed)reconcile();
+                },replugMillis,TimeUnit.MILLISECONDS);
+            }catch(ReplugCleanupUnverified disputed){
+                replugCleanupFailed=true;
+                set(State.DEGRADED,"temporary selector release unconfirmed",s,Action.NONE,0);
+                return;
+            }catch(Exception e){
+                hdmi.receipt=ModeStatus.REPLUG_BLOCKED;
+                set(State.DEGRADED,"compatibility mode unavailable",s,Action.NONE,0);
+                return;
+            }
+            set(State.READY,"same-TV replug window",s,Action.NONE,0);
+        }else{
+            hdmi.receipt=null;
+            hdmi.manualQhd=isQhd(s.hdmi().physicalWidth(),s.hdmi().physicalHeight());
+            requestMode(s,true);
+            if(hdmi.modeReadsLeft>0)scheduleRetry();
+            set(State.CONFIGURING,"checking actual TV mode",s,Action.PREFER_HDMI_MODE,1);
+        }
     }
     private void openLibrary(long expectedGeneration,boolean focusOnly) {
         if (!active || closed || (status.state() != State.READY && status.state()!=State.GAMING && status.state()!=State.DEGRADED && status.pending()!=Action.PREFER_HDMI_MODE) || generation != expectedGeneration || hdmi.identity == null
@@ -156,10 +214,22 @@ public final class CoreService implements AutoCloseable {
             }
         });}catch(RejectedExecutionException ignored){}
     }
+    // Service deadline is for UI and early release; the independent bounded lease is authoritative.
+    private void finishReplug(ModeStatus terminal){
+        if(replugDeadline==null)return;
+        replugDeadline.cancel(false);
+        replugDeadline=null;
+        try{
+            if(!platform.finishManualReplug())throw new IllegalStateException("release not verified");
+            if(terminal!=null)hdmi.receipt=terminal;
+            else if(hdmi.receipt==ModeStatus.REPLUG_ARMED)hdmi.receipt=ModeStatus.ALREADY_PREFERRED;
+        }catch(Exception e){replugCleanupFailed=true;}
+    }
     private void stopDispatch() {
-        active=false;reset();
+        active=false;finishReplug(null);reset();
         boolean displayRestored=false;
         try {displayRestored=platform.restoreDisplay();}catch(Exception ignored){}
+        if(displayRestored)replugCleanupFailed=false;
         if (displayRestored) set(State.STOPPED,"user stopped",null,Action.NONE,0);
         else set(State.DEGRADED,"display cleanup incomplete; reconnect TV or exit game and retry stop",null,Action.NONE,0);
     }
@@ -178,7 +248,7 @@ public final class CoreService implements AutoCloseable {
         hdmi.identity = null;
         hdmi.display = -1;
         hdmi.failedReads = hdmi.modeReadsLeft = hdmi.libraryReads = 0;
-        hdmi.receipt=null;
+        hdmi.receipt=null;hdmi.manualQhd=false;
         generation++;
     }
     private void cancelRetry() {
@@ -198,6 +268,13 @@ public final class CoreService implements AutoCloseable {
         try { s = Objects.requireNonNull(platform.observe()); }
         catch (Exception e) {
             retryObservation("observation failed",null);return;
+        }
+        if(replugDeadline!=null){
+            try{
+                int sink=platform.replugSink(s);
+                if(sink<0 || (sink>0 && (s.hdmi().physical1080p60() || !physicalModeEligible(s))))
+                    finishReplug(sink>0 && s.hdmi().physical1080p60()?ModeStatus.ALREADY_PREFERRED:null);
+            }catch(Exception e){finishReplug(null);}
         }
         if (!s.systemReady() || !s.unlocked() || !s.dependencyReady()) {
             cancelRetry();
@@ -256,6 +333,9 @@ public final class CoreService implements AutoCloseable {
     private void reconcileMode(Snapshot s,boolean tick) {
         // TARGET_CHANGED is issued only before any write. Rearm only after an independently observed
         // non-4K physical mode, never on a callback or on a possibly submitted request.
+        if(hdmi.manualQhd && s.hdmi().physicalUhd4k()){
+            hdmi.manualQhd=false;hdmi.receipt=null;hdmi.modeReadsLeft=0;
+        }
         if(hdmi.receipt==ModeStatus.TARGET_CHANGED && !s.hdmi().physicalUhd4k()){
             hdmi.receipt=null;hdmi.modeReadsLeft=0;
         }
@@ -268,11 +348,14 @@ public final class CoreService implements AutoCloseable {
             if(tick && hdmi.modeReadsLeft>0)hdmi.modeReadsLeft--;
             return;
         }
-        if(!physicalModeEligible(s) || !platform.runRequested())return;
+        if(replugCleanupFailed||replugDeadline!=null || !physicalModeEligible(s) || !platform.runRequested())return;
+        requestMode(s,false);
+    }
+    private void requestMode(Snapshot s,boolean manual){
         hdmi.receipt=ModeStatus.REQUESTING;
         set(State.CONFIGURING,"checking 1080p60 preference",s,Action.PREFER_HDMI_MODE,1);
         try {
-            hdmi.receipt=switch(platform.requestPhysicalMode(s)){
+            hdmi.receipt=switch(manual?platform.requestManualPhysicalMode(s):platform.requestPhysicalMode(s)){
                 case SUBMITTED -> ModeStatus.REQUESTED;
                 case ALREADY_PREFERRED -> ModeStatus.ALREADY_PREFERRED;
                 case TARGET_CHANGED -> ModeStatus.TARGET_CHANGED;
@@ -289,10 +372,12 @@ public final class CoreService implements AutoCloseable {
     }
     /** Project the retained receipt onto the actual same-session snapshot; never dispatch or change timers. */
     private ModeStatus reportMode(Snapshot s) {
+        if(replugCleanupFailed)return ModeStatus.REPLUG_CLEANUP_FAILED;
         if(s==null || !s.available() || hdmi.identity==null || !hdmi.identity.equals(s.hdmi().sessionKey()))return ModeStatus.UNKNOWN;
+        if(replugDeadline!=null&&!s.hdmi().physical1080p60())return ModeStatus.REPLUG_ARMED;
         if(s.hdmi().physical1080p60())return hdmi.receipt==ModeStatus.REQUESTED || hdmi.receipt==ModeStatus.ALREADY_PREFERRED
             ?ModeStatus.VERIFIED:ModeStatus.PHYSICAL_1080P60;
-        if(!s.hdmi().physicalUhd4k())return ModeStatus.NON_4K;
+        if(!s.hdmi().physicalUhd4k() && !(hdmi.manualQhd && isQhd(s.hdmi().physicalWidth(),s.hdmi().physicalHeight())))return ModeStatus.NON_4K;
         if(hdmi.receipt!=null){
             if(hdmi.modeReadsLeft>0)return hdmi.receipt;
             return switch(hdmi.receipt){

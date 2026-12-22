@@ -147,6 +147,8 @@ final class ControlCenterView extends LinearLayout {
         if(mainAction) {
             primary.addView(b,new LayoutParams(MATCH,WRAP));
             if(key.equals("start"))start=b;else open=b;
+        } else if(key.equals("mode")){
+            addWithGap(controls,b,6);
         } else if(key.equals("stop")){
             // Keep stop reachable even offline so an older daemon can restore its owned mode.
             stop=b;
@@ -336,7 +338,7 @@ final class ControlCenterView extends LinearLayout {
             default -> "";
         };
         String modeDetail=switch(valid?data.getString("physicalModeStatus",""):""){
-            case "NON_4K" -> "不是 3840×2160，保留电视原模式。";
+            case "NON_4K" -> "自动策略只调整 4K，保留当前模式。";
             case "NO_TARGET" -> "电视未报告可用的 1080p60 / 59.94 模式。";
             case "PROTECTED" -> "当前应用或任务未经确认，未更改电视模式。";
             case "REQUESTING" -> "正在检查是否可以设置 1080p60。";
@@ -347,6 +349,10 @@ final class ControlCenterView extends LinearLayout {
             case "PREFERENCE_NOT_APPLIED" -> "已读取到 1080p60 偏好，但电视实际输出尚未切换。";
             case "REQUEST_BLOCKED" -> "安全检查未通过，未确认切换；本次连接不再重试。";
             case "REQUEST_FAILED" -> "系统未确认 1080p60 设置；本次连接不再重试。";
+            case "REPLUG_BLOCKED" -> "未能准备拔插方式：请先确认仍是同一台电视、已解锁且未进游戏；现在不需要拔线。";
+            case "REPLUG_EXPIRED" -> "拔插等待已结束，临时设置已撤销；仍可手动重试。";
+            case "REPLUG_CLEANUP_FAILED" -> "未确认临时设置已恢复，请停止电视模式并核实，勿换屏。";
+            case "REPLUG_ARMED" -> "请在 60 秒内拔插同一台电视；实际输出变为 1080p60 才算成功。点「停止并恢复输出」可取消。";
             case "TARGET_CHANGED" -> "设置前电视模式已变化，未写入新偏好。";
             default -> "";
         };
