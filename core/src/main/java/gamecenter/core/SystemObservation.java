@@ -51,8 +51,9 @@ public final class SystemObservation {
         }
         return base==null?null:override!=null?override:base;
     }
-    public static final String PACKAGE = PeanutTarget.STABLE.pkg;
-    public static final String LIBRARY = PeanutTarget.STABLE.library();
+    public static final String PACKAGE = "dev.nxnative.android.peanuts";
+    public static final String LIBRARY = PACKAGE + "/dev.nxnative.android.MainActivity";
+    private static final String GAME = PACKAGE + "/dev.nxnative.android.GameActivity";
 
     // Current task/resumed records precede this top-level AOSP/One UI section marker.
     // Orientation/transition history after it can retain a GameActivity long after its process exits.
@@ -60,9 +61,8 @@ public final class SystemObservation {
         return line.stripTrailing().equals("ActivityTaskSupervisor state:");
     }
     /** A missing, duplicated or truncated section is never an empty television. */
-    public static CorePolicy.Frontend frontend(String dump, int target) {return frontend(dump,target,PeanutTarget.STABLE);}
-    public static CorePolicy.Frontend frontend(String dump,int target,PeanutTarget edition) {
-        if (edition==null || target <= 1) return CorePolicy.Frontend.UNKNOWN;
+    public static CorePolicy.Frontend frontend(String dump, int target) {
+        if (target <= 1) return CorePolicy.Frontend.UNKNOWN;
         boolean inside = false, seen = false, complete = false, occupied = false;
         String top = null;
         for (String line : dump.split("\\R")) {
@@ -86,27 +86,26 @@ public final class SystemObservation {
         }
         if (!complete || !seen) return CorePolicy.Frontend.UNKNOWN;
         if (top == null) return occupied ? CorePolicy.Frontend.UNKNOWN : CorePolicy.Frontend.EMPTY;
-        if (top.equals(edition.library())) return CorePolicy.Frontend.LIBRARY;
-        if (top.equals(edition.game())) return CorePolicy.Frontend.GAME;
+        if (top.equals(LIBRARY)) return CorePolicy.Frontend.LIBRARY;
+        if (top.equals(GAME)) return CorePolicy.Frontend.GAME;
         return CorePolicy.Frontend.OTHER;
     }
 
     /** Restore on an empty TV or in a library-only stack; never over a hidden game or foreign task. */
-    public static boolean safePhysicalModeTarget(String dump, int target, CorePolicy.Frontend expected) {return safePhysicalModeTarget(dump,target,expected,PeanutTarget.STABLE);}
-    public static boolean safePhysicalModeTarget(String dump,int target,CorePolicy.Frontend expected,PeanutTarget edition) {
+    public static boolean safePhysicalModeTarget(String dump, int target, CorePolicy.Frontend expected) {
         if ((expected != CorePolicy.Frontend.EMPTY && expected != CorePolicy.Frontend.LIBRARY)
-                || frontend(dump, target,edition) != expected) return false;
+                || frontend(dump, target) != expected) return false;
         boolean inside = false;
         int history = 0;
         for (String line : dump.split("\\R")) {
             if (endOfTaskInventory(line)) return expected == CorePolicy.Frontend.EMPTY || history == 1;
             // All displays AND the global resumed record, not just the target/top activity.
             // Fail closed on any game reference within the live inventory, even an unfamiliar record shape.
-            if (line.contains(PeanutTarget.STABLE.game()) || line.contains(PeanutTarget.TEST.game())) return false;
+            if (line.contains(GAME)) return false;
             Matcher d = TASK_DISPLAY.matcher(line);
             if (d.matches()) { inside = Integer.parseInt(d.group(1)) == target; continue; }
             if (inside && line.contains("* Hist")) {
-                if (!line.contains(" u0 " + edition.library() + " t")) return false;
+                if (!line.contains(" u0 " + LIBRARY + " t")) return false;
                 history++;
             }
         }

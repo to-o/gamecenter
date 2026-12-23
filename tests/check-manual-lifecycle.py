@@ -40,7 +40,7 @@ check("if (stopping && !persist(false)) return;" in main and "if(!persist(true))
 check("requestTermination(service.asBinder(),restartAfter);" in main and "binder.linkToDeath(restartDeath,0)" in main and "已确认 Root 服务退出" in main, "stop and restart share process death confirmation")
 aidl=(app / "aidl/gamecenter/app/IRootControl.aidl").read_text()
 check(aidl.count("Bundle ")==2 and "execute(String operation, long expectedGeneration)" in aidl and "getStatus(boolean refresh)" in aidl and "setStatusListener(IStatusListener listener, boolean enabled)" in aidl, "fixed IPC operations plus authorized cache listener")
-check('service.execute("OPEN_LIBRARY",targetGeneration)' in main and '"--windowingMode", "1"' in sources and "edition.library()" in sources, "explicit library uses existing authorized service")
+check('service.execute("OPEN_LIBRARY",targetGeneration)' in main and '"--windowingMode", "1"' in sources and "SystemObservation.LIBRARY" in sources, "explicit library uses existing authorized service")
 check(not any(x in sources+core for x in ("jr.brian", "Jarn", "InputRouter", "ControllerInventory", "REMOTE_", "AndroidInputBackend", "HomeEventPolicy", "keyevent", "InputDeviceListener", "addUniqueIdAssociation", "removeUniqueIdAssociation", "setFocusedTask", "move-task")), "no legacy input, Home or migration paths")
 check('case "OPEN_LIBRARY" ->' in sources and "gameProcessAbsent()" in sources and '"move-stack"' in sources and '"focus"' in sources and "TvHandoff.plan" in sources, "explicit handoff replans a unique owned task; resolution write safety remains separate")
 check(len(list((root / ".github/workflows").glob("*.yml")))==2, "two CI workflows")
@@ -130,29 +130,11 @@ check('case MANUAL_1080, CONFIRM_REPLUG -> service.execute(request.name(),target
       and 'setPositiveButton("准备拔插"' in main, "manual switch and replug bind to the user's chosen session")
 check('case "CONFIRM_REPLUG" -> query(CoreService.Command.CONFIRM_REPLUG,true,expectedGeneration)' in root_service
       and 'if(!manualPermitted())throw new CoreService.ModeBlocked();' in platform
-      and 'return ExternalDisplayActions.preferPhysicalMode(displays,s,displayResources,edition,this::manualPermitted,true)' in platform,
+      and 'return ExternalDisplayActions.preferPhysicalMode(displays,s,displayResources,this::manualPermitted,true)' in platform,
       "fixed session-bound Binder command; keyguard rechecked on manual standard writes")
 check('hdmiMode.armSameTv(' in platform and platform.count('hdmiMode.armSameTv(')==1
       and platform.index('prepareManualReplug(')<platform.index('hdmiMode.armSameTv(')<platform.index('int replugSink(')
-      and 'ExternalDisplayActions.requireSafe(target,s.frontend(),edition);' in platform, "vendor preparation is isolated from automatic/in-game writes")
-choice=(app / "java/gamecenter/app/TargetChoice.java").read_text()
-picker=main.split("private void chooseTarget(){",1)[1].split("private void select1080(){",1)[0]
-check('dashboard.action("edition"' in main and "new TargetChoice(this).write(choice)" in picker
-      and all(x not in picker for x in ("connect();","query(Request.","stopForRestart(","service.execute(")),
-      "choosing next edition never starts, stops or refocuses a running game")
-check("private final gamecenter.core.PeanutTarget edition;" in platform and
-      "edition = new TargetChoice(context).read();" in platform and 'b.putString("targetPackage"' in platform and
-      'PeanutTarget.parse(s.getString("targetPackage"))!=preferred' in main,
-      "daemon pins session target, reports actual target; UI cannot open previous edition after a new choice")
-check("TargetChoice.installed(context,edition)==null" in platform and
-      "return null;" in choice and "PeanutTarget.parse(new String(file.readFully()" in choice and
-      'target.pkg.equals(r.activityInfo.packageName)' in choice and 'PeanutTarget.LIBRARY_CLASS.equals' in choice,
-      "only an installed available exact component may launch; no fallback")
-last_plan=handoff.index("previous=plan;")
-write_move=handoff.index('run("/system/bin/am","display","move-stack"')
-check(last_plan < handoff.index("!gameProcessAbsent(edition==PeanutTarget.STABLE?",last_plan) < write_move
-      and last_plan < handoff.index("!gameProcessAbsent(edition)",last_plan) < write_move,
-      "running-game guards execute after the final stack plan immediately before move/launch")
+      and 'ExternalDisplayActions.requireSafe(target,s.frontend());' in platform, "vendor preparation is isolated from automatic/in-game writes")
 print("TOTAL PASS:", passed, flush=True)
 # The real detached shell body is exercised against temporary mock data on Linux CI.
 if sys.platform.startswith("linux"):

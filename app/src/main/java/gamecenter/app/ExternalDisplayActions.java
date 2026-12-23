@@ -4,7 +4,6 @@ import android.os.Process;
 import android.hardware.display.DisplayManager;
 import android.view.Display;
 import gamecenter.core.CorePolicy;
-import gamecenter.core.PeanutTarget;
 import gamecenter.core.CoreService.ModeReceipt;
 import gamecenter.core.CoreService.ModeBlocked;
 import gamecenter.core.TvHandoff;
@@ -26,17 +25,17 @@ final class ExternalDisplayActions {
         }
         return best;
     }
-    static ModeReceipt preferPhysicalMode(DisplayManager manager,CorePolicy.Snapshot expected,DisplayResourceJournal journal,PeanutTarget edition,java.util.function.BooleanSupplier running) throws Exception {
-        return preferPhysicalMode(manager,expected,journal,edition,running,false);
+    static ModeReceipt preferPhysicalMode(DisplayManager manager,CorePolicy.Snapshot expected,DisplayResourceJournal journal,java.util.function.BooleanSupplier running) throws Exception {
+        return preferPhysicalMode(manager,expected,journal,running,false);
     }
-    static ModeReceipt preferPhysicalMode(DisplayManager manager,CorePolicy.Snapshot expected,DisplayResourceJournal journal,PeanutTarget edition,
+    static ModeReceipt preferPhysicalMode(DisplayManager manager,CorePolicy.Snapshot expected,DisplayResourceJournal journal,
             java.util.function.BooleanSupplier running,boolean manual) throws Exception {
         if(Process.myUid()!=0||manager==null||!(manual?CorePolicy.manualModeEligible(expected):CorePolicy.physicalModeEligible(expected)))
             throw new ModeBlocked();
         var target=new SystemObservation.Hdmi(expected.hdmi().id(),expected.hdmi().uniqueId());
         var identity=new SystemObservation.Displays(true,target);
         if(!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
-            ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),expected.frontend(),edition))
+            ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),expected.frontend()))
             throw new ModeBlocked();
         Display display=manager.getDisplay(target.id());
         if(display==null||!display.isValid())throw new IllegalStateException("HDMI disappeared");
@@ -55,7 +54,7 @@ final class ExternalDisplayActions {
             if(width==1920&&height==1080&&CorePolicy.near60(hz))return ModeReceipt.ALREADY_PREFERRED;
         }
         if(!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
-            ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),expected.frontend(),edition))
+            ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),expected.frontend()))
             throw new ModeBlocked();
         Display fresh=manager.getDisplay(target.id());
         if(fresh==null||!fresh.isValid()||Float.compare(rate,preferredRate(fresh))!=0)
@@ -63,15 +62,15 @@ final class ExternalDisplayActions {
         if (!unchangedMode(manager, expected)) return ModeReceipt.TARGET_CHANGED;
         journal.apply(target,DisplayResourceJournal.Kind.PREFERRED,value,"1920 1080 "+Float.toString(rate),()->{
             if(!running.getAsBoolean())throw new ModeBlocked();
-            requireSafe(target,expected.frontend(),edition);
+            requireSafe(target,expected.frontend());
             if(!unchangedMode(manager,expected))throw new IllegalStateException("physical mode changed before write");
         });
         return ModeReceipt.SUBMITTED;
     }
-    static void requireSafe(SystemObservation.Hdmi target,CorePolicy.Frontend front,PeanutTarget edition) throws Exception {
+    static void requireSafe(SystemObservation.Hdmi target,CorePolicy.Frontend front) throws Exception {
         var identity=new SystemObservation.Displays(true,target);
         if(Process.myUid()!=0||!gameProcessAbsent()||!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
-            ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),front,edition))
+            ||!SystemObservation.safePhysicalModeTarget(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id(),front))
             throw new ModeBlocked();
     }
     static boolean unchangedMode(DisplayManager displays, CorePolicy.Snapshot expected) {
@@ -83,40 +82,34 @@ final class ExternalDisplayActions {
     }
 
     private static boolean gameProcessAbsent() throws Exception {
-        return gameProcessAbsent(PeanutTarget.STABLE)&&gameProcessAbsent(PeanutTarget.TEST);
-    }
-    private static boolean gameProcessAbsent(PeanutTarget edition) throws Exception {
         java.lang.Process p = new ProcessBuilder("/system/bin/timeout", "2", "/system/bin/pidof",
-            edition.pkg + ":game").redirectErrorStream(true).start();
+            SystemObservation.PACKAGE + ":game").redirectErrorStream(true).start();
         try (InputStream in = p.getInputStream()) {
             return p.waitFor(3, TimeUnit.SECONDS) && p.exitValue() == 1 && in.read() == -1;
         } finally { p.destroyForcibly(); }
     }
 
     /** Explicit only. Cold launch, move an existing root, or refocus its leaf; never restart an activity. */
-    static void openLibrary(CorePolicy.Snapshot expected, boolean focusOnly, PeanutTarget edition, java.util.function.BooleanSupplier running) throws Exception {
+    static void openLibrary(CorePolicy.Snapshot expected, boolean focusOnly, java.util.function.BooleanSupplier running) throws Exception {
         if (Process.myUid()!=0 || !expected.available() || !TvHandoff.eligible(expected.frontend()))
             throw new SecurityException("unlocked physical TV required");
         int id=expected.hdmi().id();
         var identity=new SystemObservation.Displays(true,new SystemObservation.Hdmi(id,expected.hdmi().uniqueId()));
         TvHandoff.Plan previous=null;
         for(int i=0;i<2;i++){
-            var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),id,edition);
-            var plan=TvHandoff.plan(run("/system/bin/am","stack","list"),id,front,edition);
+            var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),id);
+            var plan=TvHandoff.plan(run("/system/bin/am","stack","list"),id,front);
             if(plan.op()==TvHandoff.Operation.BLOCK || (focusOnly && plan.op()!=TvHandoff.Operation.FOCUS) || (previous!=null && !previous.equals(plan))
                     || !identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
                     || !running.getAsBoolean())
                 throw new IllegalStateException("TV or task changed");
             previous=plan;
         }
-        if(previous.op()!=TvHandoff.Operation.FOCUS && (!gameProcessAbsent(edition==PeanutTarget.STABLE?PeanutTarget.TEST:PeanutTarget.STABLE)
-                || (previous.op()==TvHandoff.Operation.LAUNCH && !gameProcessAbsent(edition)) || !running.getAsBoolean()))
-            throw new IllegalStateException("running game or unavailable target before handoff");
         if(previous.op()==TvHandoff.Operation.MOVE)
             run("/system/bin/am","display","move-stack",Integer.toString(previous.root()),Integer.toString(id));
         else if(previous.op()==TvHandoff.Operation.LAUNCH)
             run("/system/bin/am","start","-W","--user","0","--display",Integer.toString(id),
-                "--windowingMode", "1","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-n",edition.library());
+                "--windowingMode", "1","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-n",SystemObservation.LIBRARY);
         TvHandoff.verify(previous,new TvHandoff.Verification(){
             private void requireTarget() throws Exception{
                 if(!running.getAsBoolean()||!identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY))))
@@ -124,17 +117,15 @@ final class ExternalDisplayActions {
             }
             public TvHandoff.Proof read() throws Exception{
                 requireTarget();
-                var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),id,edition);
-                var now=TvHandoff.plan(run("/system/bin/am","stack","list"),id,front,edition);
-                var focus=TvHandoff.onTv(front)?TvHandoff.focus(SystemProbe.read(SystemProbe.Query.INPUT),id,edition):TvHandoff.Focus.UNKNOWN;
+                var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),id);
+                var now=TvHandoff.plan(run("/system/bin/am","stack","list"),id,front);
+                var focus=TvHandoff.onTv(front)?TvHandoff.focus(SystemProbe.read(SystemProbe.Query.INPUT),id):TvHandoff.Focus.UNKNOWN;
                 requireTarget();
                 return new TvHandoff.Proof(front,now,focus);
             }
             public void focus(TvHandoff.Plan expectedTask) throws Exception{
                 // Read and write belong to the one user-initiated operation, with no deferred retry of the write.
                 // Recheck foreground and ownership immediately before writing. Never promote a replaced leaf.
-                if(!gameProcessAbsent(edition==PeanutTarget.STABLE?PeanutTarget.TEST:PeanutTarget.STABLE))
-                    throw new IllegalStateException("another game is active or unknown");
                 var latest=read();
                 if(!TvHandoff.onTv(latest.front()) || latest.plan().op()!=TvHandoff.Operation.FOCUS
                         || !latest.plan().equals(expectedTask) || latest.focus()==TvHandoff.Focus.UNKNOWN)

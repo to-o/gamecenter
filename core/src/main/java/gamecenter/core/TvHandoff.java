@@ -15,6 +15,7 @@ public final class TvHandoff {
     private static final Pattern ROOT=Pattern.compile("^RootTask id=(\\d+)\\b.*?\\bdisplayId=(\\d+)\\b.*?\\buserId=(\\d+)\\b.*$");
     private static final Pattern LEAF=Pattern.compile("^taskId=(\\d+):\\s*(\\S+).*?\\buserId=(\\d+)\\b.*$");
     private static final Pattern TOP=Pattern.compile("\\btopActivity=ComponentInfo\\{([^}]+)\\}");
+    private static final String PREFIX=SystemObservation.PACKAGE+"/";
     private static final class Root {
         final int id,display,user;
         int size,leaf=-1;boolean owns,unsafe,game;
@@ -23,10 +24,7 @@ public final class TvHandoff {
     public static boolean eligible(CorePolicy.Frontend front) {
         return front==CorePolicy.Frontend.EMPTY || front==CorePolicy.Frontend.LIBRARY || front==CorePolicy.Frontend.GAME;
     }
-    public static Plan plan(String stacks,int target,CorePolicy.Frontend front) {return plan(stacks,target,front,PeanutTarget.STABLE);}
-    public static Plan plan(String stacks,int target,CorePolicy.Frontend front,PeanutTarget edition) {
-        if(edition==null)return BLOCK;
-        String prefix=edition.pkg+"/";
+    public static Plan plan(String stacks,int target,CorePolicy.Frontend front) {
         if(target<=1 || !eligible(front))return BLOCK;
         List<Root> roots=new ArrayList<>();Root current=null;
         for(String raw:stacks.split("\\R")){
@@ -36,16 +34,15 @@ public final class TvHandoff {
             if(current!=null && line.startsWith("configuration={") && line.endsWith("}"))continue;
             if(current==null || !lm.matches())return BLOCK;
             current.size++;
-            boolean owned=lm.group(2).startsWith(prefix);
+            boolean owned=lm.group(2).startsWith(PREFIX);
             Matcher top=TOP.matcher(line);
             String component=top.find()?top.group(1):"";
-            if((edition==PeanutTarget.STABLE?PeanutTarget.TEST:PeanutTarget.STABLE).game().equals(component))return BLOCK;
             if(owned){
                 current.owns=true;
                 current.leaf=Integer.parseInt(lm.group(1));
-                current.game=component.equals(edition.game());
+                current.game=component.equals(PREFIX+"dev.nxnative.android.GameActivity");
             }
-            if(!owned || !component.startsWith(prefix) || !lm.group(3).equals("0"))current.unsafe=true;
+            if(!owned || !component.startsWith(PREFIX) || !lm.group(3).equals("0"))current.unsafe=true;
         }
         if(roots.isEmpty())return BLOCK;
         Root selected=null;int candidates=0,games=0;
@@ -64,9 +61,8 @@ public final class TvHandoff {
     public enum Focus { TV, ELSEWHERE, UNKNOWN }
     private static final Pattern GLOBAL=Pattern.compile("^FocusedDisplayId:\\s*(\\d+)$");
     private static final Pattern WINDOW=Pattern.compile("^displayId=(\\d+),\\s*name='([^']+)'(?:\\s.*)?$");
-    public static Focus focus(String input,int target){return focus(input,target,PeanutTarget.STABLE);}
-    public static Focus focus(String input,int target,PeanutTarget edition){
-        if(edition==null)return Focus.UNKNOWN;
+    private static final Pattern OWNER=Pattern.compile("^(?:[0-9a-fA-F]+\\s+)?"+Pattern.quote(PREFIX)+"[^\\s']+(?:\\s.*)?$");
+    public static Focus focus(String input,int target){
         if(input==null||target<=1)return Focus.UNKNOWN;
         int global=-1;boolean section=false,foundWindows=false;
         String window=null;java.util.Set<Integer> windowDisplays=new java.util.HashSet<>();
@@ -93,7 +89,7 @@ public final class TvHandoff {
         if(global<0||!foundWindows)return Focus.UNKNOWN;
         if(global!=target)return windowDisplays.contains(global)?Focus.ELSEWHERE:Focus.UNKNOWN;
         // Keyguard, overlay or absent focus is not a verified target window. Never steal it.
-        return window!=null&&edition.window.matcher(window).matches()?Focus.TV:Focus.UNKNOWN;
+        return window!=null&&OWNER.matcher(window).matches()?Focus.TV:Focus.UNKNOWN;
     }
     public static boolean focused(String input,int target){return focus(input,target)==Focus.TV;}
     public static boolean onTv(CorePolicy.Frontend f){return f==CorePolicy.Frontend.LIBRARY||f==CorePolicy.Frontend.GAME;}

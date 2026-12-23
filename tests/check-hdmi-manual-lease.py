@@ -55,13 +55,8 @@ printf '%s\n' delete >> trace
 END
 cat > "$base/bin/pidof" <<'END'
 #!__SH__
-case "$1" in
-  dev.nxnative.android.peanuts:game) flag=game-stable;;
-  dev.nxnative.android.ittpr3310:game) flag=game-test;;
-  *) exit 2;;
-esac
-if [ -f "$flag-unknown" ]; then echo 'probe failed' >&2; exit 1; fi
-if [ -f "$flag" ]; then echo 123; exit 0; fi
+[ "$1" = dev.nxnative.android.peanuts:game ] || exit 2
+if [ -f game ]; then echo 123; exit 0; fi
 exit 1
 END
 chmod 700 "$base/bin/"*
@@ -85,9 +80,7 @@ arm "$a"; finished; [ ! -e prop ]; [ "$(wc -l < trace)" -eq 2 ]; echo 'PASS deta
 arm "$a"; rm prop; finished; [ "$(tail -n 1 trace)" = "set:$target" ]; echo 'PASS firmware consumption, no redundant write'
 arm "$a"; printf '%s' external > prop; : > "stop-$a"; finished; [ "$(cat prop)" = external ]; echo 'PASS external replacement not overwritten'
 : > trace; launch "$b"; sleep 0.4; [ ! -e owner ]; [ ! -s trace ]; [ "$(cat prop)" = external ]; rm prop; echo 'PASS external original rejected'
-for flag in game-stable game-test game-stable-unknown game-test-unknown; do
-  launch "$a"; waitstatus ready; : > "$flag"; : > "go-$a"; finished; [ ! -e prop ]; [ ! -s trace ]; rm "$flag"; echo "PASS late/unknown game status prevents write: $flag"
-done
+: > game; launch "$a"; waitstatus ready; : > "go-$a"; finished; [ ! -e prop ]; [ ! -s trace ]; rm game; echo 'PASS game appeared before GO'
 launch "$a"; waitstatus ready; printf '%s\n' other > link/edid; : > "go-$a"; finished; [ ! -e prop ]; [ ! -s trace ]; printf '%s\n' mocked-hisense > link/edid; echo 'PASS changed EDID before GO'
 arm "$b"; : > "stop-$a"; sleep 0.4; waitstatus armed; __SH__ "$base/worker" "$base" "$a" "$bootid" "$key" "$target" "$digest" recover && exit 3 || :; [ "$(cat prop)" = "$target" ]; : > "stop-$b"; finished; echo 'PASS stale token and concurrent recovery cannot cancel new lease'
 # Orphaned journal after unexpected worker kill: test a different boot never undoes a current setting.

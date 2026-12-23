@@ -147,7 +147,7 @@ final class ControlCenterView extends LinearLayout {
         if(mainAction) {
             primary.addView(b,new LayoutParams(MATCH,WRAP));
             if(key.equals("start"))start=b;else open=b;
-        } else if(key.equals("mode")||key.equals("edition")){
+        } else if(key.equals("mode")){
             addWithGap(controls,b,6);
         } else if(key.equals("stop")){
             // Keep stop reachable even offline so an older daemon can restore its owned mode.
