@@ -6,6 +6,10 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <queries>
+        <package android:name="dev.nxnative.android.peanuts" />
+        <package android:name="dev.nxnative.android.ittpr3310" />
+    </queries>
     <application android:label="GameCenter" android:icon="@drawable/ic_gamecenter" android:banner="@drawable/gc_banner" android:allowBackup="false"
         android:theme="@style/GameCenterTheme">
         <receiver android:name=".CoverWidgetProvider" android:exported="false">

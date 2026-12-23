@@ -16,6 +16,7 @@ import android.app.KeyguardManager;
 final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         DisplayManager.DisplayListener {
     private final Context context;
+    private final gamecenter.core.PeanutTarget edition;
     private final DisplayManager displays;
     private final HdmiModeController hdmiMode=new HdmiModeController();
     private final DisplayResourceJournal displayResources=new DisplayResourceJournal();
@@ -47,6 +48,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     }
     DiagnosticPlatform(Context context) {
         this.context = context;
+        edition = new TargetChoice(context).read();
         displays = context.getSystemService(DisplayManager.class);
         String warning;
         try {
@@ -83,11 +85,11 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         handler.removeCallbacks(dispatch);
         if(displays!=null)displays.unregisterDisplayListener(this);
     }
-    Bundle diagnostics() { return new Bundle(latest); }
+    Bundle diagnostics() { Bundle b=new Bundle(latest);b.putString("targetPackage",edition==null?"":edition.pkg);return b; }
     @Override public boolean runRequested(){return new RunIntentStore(context).read().run();}
     @Override public boolean restoreDisplay() throws Exception {
         boolean resources=false,vendor=false;
-        try{resources=displayResources.restore();}catch(Exception ignored){}
+        try{resources=displayResources.restore(edition);}catch(Exception ignored){}
         try{vendor=hdmiMode.restore();}catch(Exception ignored){}
         return resources&&vendor;
     }
@@ -99,7 +101,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         boolean unlocked=false;
         boolean systemReady=false;
         boolean known=false, safeModeTask=false;
-        boolean dependency=Process.myUid()==0&&displays!=null;
+        boolean dependency=Process.myUid()==0&&displays!=null&&edition!=null;
         CorePolicy.Display hdmi=null;
         CorePolicy.Frontend front=CorePolicy.Frontend.UNKNOWN;
         TvHandoff.Focus focus=TvHandoff.Focus.UNKNOWN;
@@ -127,14 +129,14 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
             }
             if(hdmi!=null){
                 try{String activity=SystemProbe.read(SystemProbe.Query.ACTIVITY);
-                    front=SystemObservation.frontend(activity,hdmi.id());
+                    front=SystemObservation.frontend(activity,hdmi.id(),edition);
                     if((hdmi.physicalUhd4k() || CorePolicy.isQhd(hdmi.physicalWidth(),hdmi.physicalHeight())) && CorePolicy.near60(hdmi.preferred1080Hz()))
-                        safeModeTask=SystemObservation.safePhysicalModeTarget(activity,hdmi.id(),front);
+                        safeModeTask=SystemObservation.safePhysicalModeTarget(activity,hdmi.id(),front,edition);
                 }
                 catch(Exception e){front=CorePolicy.Frontend.UNKNOWN;b.putString("observationError","activity: "+e.getClass().getSimpleName());}
             }
             if(hdmi!=null && TvHandoff.onTv(front)) {
-                try { focus=TvHandoff.focus(SystemProbe.read(SystemProbe.Query.INPUT),hdmi.id()); }
+                try { focus=TvHandoff.focus(SystemProbe.read(SystemProbe.Query.INPUT),hdmi.id(),edition); }
                 catch(Exception ignored){ /* Video state remains independently useful. */ }
             }
             SystemObservation.Displays end=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
@@ -163,7 +165,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     }
     @Override public CoreService.ModeReceipt requestManualPhysicalMode(CorePolicy.Snapshot s) throws Exception{
         if(!manualPermitted())throw new CoreService.ModeBlocked();
-        return ExternalDisplayActions.preferPhysicalMode(displays,s,displayResources,this::manualPermitted,true);
+        return ExternalDisplayActions.preferPhysicalMode(displays,s,displayResources,edition,this::manualPermitted,true);
     }
     @Override public boolean prepareManualReplug(CorePolicy.Snapshot s) throws Exception {
         if(!CorePolicy.physicalModeEligible(s))return false;
@@ -171,7 +173,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         try{return hdmiMode.armSameTv(()->{
             if(!manualPermitted()||!ExternalDisplayActions.unchangedMode(displays,s))
                 throw new CoreService.ModeBlocked();
-            ExternalDisplayActions.requireSafe(target,s.frontend());
+            ExternalDisplayActions.requireSafe(target,s.frontend(),edition);
         });}catch(HdmiModeController.CleanupUnverified e){throw new CoreService.ReplugCleanupUnverified(e);}
     }
     @Override public int replugSink(CorePolicy.Snapshot s) throws Exception {
@@ -182,16 +184,18 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     @Override public boolean finishManualReplug() throws Exception {return hdmiMode.finishManual();}
     @Override public CoreService.ModeReceipt requestPhysicalMode(CorePolicy.Snapshot expected) throws Exception {
         if(!runRequested())throw new CoreService.ModeBlocked();
-        return ExternalDisplayActions.preferPhysicalMode(displays,expected,displayResources,this::runRequested);
+        return ExternalDisplayActions.preferPhysicalMode(displays,expected,displayResources,edition,this::runRequested);
     }
     @Override public void perform(CorePolicy.Action action, CorePolicy.Snapshot expected) throws Exception {
         if (!runRequested() || !expected.available()) throw new SecurityException("manual run and known HDMI required");
         switch (action) {
             case PREFER_HDMI_MODE -> requestPhysicalMode(expected);
-            case OPEN_LIBRARY, RETURN_FOCUS -> ExternalDisplayActions.openLibrary(expected,action==CorePolicy.Action.RETURN_FOCUS, () -> {
+            case OPEN_LIBRARY, RETURN_FOCUS -> {
+                if(TargetChoice.installed(context,edition)==null)throw new IllegalStateException("selected Peanuts unavailable");
+                ExternalDisplayActions.openLibrary(expected,action==CorePolicy.Action.RETURN_FOCUS, edition, () -> {
                 KeyguardManager lock=context.getSystemService(KeyguardManager.class);
                 return runRequested() && lock!=null && !lock.isKeyguardLocked();
-            });
+            }); }
             default -> throw new IllegalArgumentException("unsupported operation");
         }
     }

@@ -146,8 +146,10 @@ final class HdmiModeController {
         [ "$(cat "$link/status")" = connected ] || exit 8
         digest=$(timeout 2 sha256sum "$link/edid") && [ "${digest%% *}" = "$edid" ] || exit 8
         property && [ "$prop" = "$prev" ] && [ ! -e "stop-$token" ] || exit 8
-        game=$(timeout 2 pidof dev.nxnative.android.peanuts:game 2>&1); rc=$?
-        [ "$rc" -eq 1 ] && [ -z "$game" ] || exit 8
+        for gameproc in dev.nxnative.android.peanuts:game dev.nxnative.android.ittpr3310:game; do
+            game=$(timeout 2 pidof "$gameproc" 2>&1); rc=$?
+            [ "$rc" -eq 1 ] && [ -z "$game" ] || exit 8
+        done
         now || exit 8; end=$((sec+60))
         phase writing && timeout 3 setprop "$key" "$target" && property && [ "$prop" = T ] && phase armed || exit 8
         while [ ! -e "stop-$token" ] && now && [ "$sec" -lt "$end" ]; do sleep 1 || exit 9; done

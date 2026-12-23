@@ -113,7 +113,7 @@ final class DisplayResourceJournal {
         write(kind,target.id(),applied);
         if(!same(kind,applied,readValue(kind,target.id())))throw new IOException("display resource readback not verified");
     }
-    boolean restore() throws Exception {
+    boolean restore(gamecenter.core.PeanutTarget edition) throws Exception {
         if(Process.myUid()!=0)return false;
         var entries=load();
         if(entries.isEmpty())return true;
@@ -129,9 +129,17 @@ final class DisplayResourceJournal {
             if(!same(row.kind(),actual,row.applied())){
                 entries.remove(e.getKey());save(entries);continue;
             }
-            var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id());
+            // Restore only our own verified journal entry, even if the preference was lost or
+            // changed since the entry was written. Do not authorize any new launch or mode request.
+            String activity=SystemProbe.read(SystemProbe.Query.ACTIVITY);
+            var cleanupEdition=edition==null?gamecenter.core.PeanutTarget.STABLE:edition;
+            var front=SystemObservation.frontend(activity,target.id(),cleanupEdition);
+            if(front==CorePolicy.Frontend.OTHER){
+                cleanupEdition=cleanupEdition==gamecenter.core.PeanutTarget.STABLE?gamecenter.core.PeanutTarget.TEST:gamecenter.core.PeanutTarget.STABLE;
+                front=SystemObservation.frontend(activity,target.id(),cleanupEdition);
+            }
             if(front!=CorePolicy.Frontend.EMPTY&&front!=CorePolicy.Frontend.LIBRARY)return false;
-            ExternalDisplayActions.requireSafe(target,front);
+            ExternalDisplayActions.requireSafe(target,front,cleanupEdition);
             if(!same(row.kind(),actual,readValue(row.kind(),target.id())))return false;
             write(row.kind(),target.id(),row.previous());
             if(!same(row.kind(),row.previous(),readValue(row.kind(),target.id())))return false;

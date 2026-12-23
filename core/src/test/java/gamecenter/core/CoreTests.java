@@ -396,6 +396,31 @@ public final class CoreTests {
         check(TvHandoff.plan(owned,1,Frontend.EMPTY).op()==TvHandoff.Operation.BLOCK,"never target physical cover");
         check(TvHandoff.plan("bogus",6,Frontend.EMPTY).op()==TvHandoff.Operation.BLOCK,"unrecognized inventory is not empty");
 
+        check(PeanutTarget.TEST.library().equals("dev.nxnative.android.ittpr3310/dev.nxnative.android.MainActivity"),
+            "test edition keeps original Activity class");
+        check(PeanutTarget.parse(null)==null && PeanutTarget.parse("")==null
+            && PeanutTarget.parse("dev.nxnative.android.ittpr3310;exec")==null,"untrusted selectors fail closed");
+        for(PeanutTarget picked:PeanutTarget.values()){
+            PeanutTarget other=picked==PeanutTarget.STABLE?PeanutTarget.TEST:PeanutTarget.STABLE;
+            check(PeanutTarget.parse(picked.pkg)==picked,"persisted exact id: "+picked);
+            String selectedDump=libraryDump.replace(library,picked.library()), otherDump=libraryDump.replace(library,other.library());
+            String chosenRoot=owned.replace(library,picked.library()), foreignRoot=owned.replace(library,other.library());
+            String otherGame=foreignRoot.replace("ComponentInfo{"+other.library(),"ComponentInfo{"+other.game());
+            check(SystemObservation.frontend(selectedDump,6,picked)==Frontend.LIBRARY,"selected library: "+picked);
+            check(SystemObservation.frontend(otherDump,6,picked)==Frontend.OTHER,"unselected library: "+picked);
+            check(SystemObservation.frontend(selectedDump.replace(picked.library(),picked.game()),6,picked)==Frontend.GAME,"selected game: "+picked);
+            check(SystemObservation.safePhysicalModeTarget(selectedDump,6,Frontend.LIBRARY,picked),"selected library-only mode: "+picked);
+            check(!SystemObservation.safePhysicalModeTarget(otherDump,6,Frontend.LIBRARY,picked),"foreign library cannot authorize mode: "+picked);
+            String coverGameInventory=cover+"    * Hist  #2: ActivityRecord{abc u0 "+other.game()+" t931}\n"+header+tail;
+            check(!SystemObservation.safePhysicalModeTarget(coverGameInventory,6,Frontend.EMPTY,picked),"unselected cover game blocks HDMI write: "+picked);
+            check(TvHandoff.plan(unrelated,6,Frontend.EMPTY,picked).op()==TvHandoff.Operation.LAUNCH,"cold launch "+picked);
+            check(TvHandoff.plan(chosenRoot,6,Frontend.EMPTY,picked).op()==TvHandoff.Operation.MOVE,"move selected cover task "+picked);
+            check(TvHandoff.plan(chosenRoot.replace("displayId=1","displayId=6"),6,Frontend.LIBRARY,picked).op()==TvHandoff.Operation.FOCUS,"focus chosen HDMI task "+picked);
+            check(TvHandoff.plan(foreignRoot,6,Frontend.OTHER,picked).op()==TvHandoff.Operation.BLOCK,"foreign foreground protected "+picked);
+            check(TvHandoff.plan(otherGame,6,Frontend.EMPTY,picked).op()==TvHandoff.Operation.BLOCK,"cover game prevents launching other edition into HDMI "+picked);
+            check(TvHandoff.focus(focusDump.replace(library,picked.library()),6,picked)==TvHandoff.Focus.TV,"selected focus owner "+picked);
+            check(TvHandoff.focus(focusDump.replace(library,other.library()),6,picked)!=TvHandoff.Focus.TV,"other edition cannot satisfy focus receipt "+picked);
+        }
         check(SystemObservation.safePhysicalModeTarget(empty,6,Frontend.EMPTY),"empty physical target");
         check(SystemObservation.safePhysicalModeTarget(libraryDump,6,Frontend.LIBRARY),"library only cleanup");
         String orientation="      source=ActivityRecord{103509780 u0 "+game+" t931} SCREEN_ORIENTATION_SENSOR_LANDSCAPE\n";

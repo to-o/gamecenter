@@ -1,6 +1,7 @@
 package gamecenter.app;
 
 import android.app.Activity;
+import gamecenter.core.PeanutTarget;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
@@ -28,7 +29,8 @@ public final class MainActivity extends Activity {
     private ControlCenterView dashboard;
     private DeviceMonitor monitor;
     private CoolerReader cooler;
-    private Button connect, refresh, stop, library, restart, mode1080;
+    private Button connect, refresh, stop, library, restart, mode1080, targetButton;
+    private PeanutTarget preferred;
     private enum Request { START, STATUS, CACHED, FOCUS_READ, OPEN_LIBRARY, RETURN_FOCUS, MANUAL_1080, CONFIRM_REPLUG }
     private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean visible, cacheInFlight;
@@ -107,6 +109,11 @@ public final class MainActivity extends Activity {
                         : "未确认核心身份，未启动。请先「停止并恢复输出」，再启动电视模式。");
                     renderButtons();return;
                 }
+                if(preferred==null || !preferred.pkg.equals(result.getString("targetPackage"))){
+                    if(visible)listen(remote,true);
+                    output.setText("当前核心使用的花生版本与选择不一致。选好版本、退出游戏后重启核心；未发送启动命令。");
+                    renderButtons();return;
+                }
                 if(!persist(true)){renderButtons();return;}
                 if(visible)listen(remote,true);
                 query(Request.START);
@@ -125,6 +132,8 @@ public final class MainActivity extends Activity {
         library = dashboard.action("library", "在电视打开花生", v -> query(switch(homeAction(lastSnapshot)){
             case OPEN -> Request.OPEN_LIBRARY; case RETURN -> Request.RETURN_FOCUS; default -> Request.FOCUS_READ;
         }));
+        preferred=new TargetChoice(this).read();
+        targetButton=dashboard.action("edition","花生版本",v->chooseTarget());
         mode1080 = dashboard.action("mode", "切换 1080p60", v -> select1080());
         restart = dashboard.action("restart", "重启核心", v -> stopForRestart(true));
         stop = dashboard.action("stop", "停止并恢复输出", v -> stop());
@@ -143,6 +152,10 @@ public final class MainActivity extends Activity {
         dashboard.initialFocus();
     }
     private void renderButtons() {
+        PeanutTarget active=lastSnapshot==null?null:PeanutTarget.parse(lastSnapshot.getString("targetPackage"));
+        String prefLabel=preferred==null?"未设置":preferred.label;
+        targetButton.setText(active!=null && active!=preferred?"当前："+active.label+" · 下次："+prefLabel:"花生版本："+prefLabel);
+        targetButton.setEnabled(!busy&&!restartPending&&!awaitingLibrary);
         connect.setEnabled(!requested && !busy && !restartPending);
         refresh.setEnabled(remote != null && !busy && !restartPending);
         String blocked = libraryBlockedBy();
@@ -166,6 +179,27 @@ public final class MainActivity extends Activity {
         if(remote==null){lastSnapshot=null;awaitingLibrary=false;focusReadPending=false;}
         drainFocusRead();
     }
+    private void chooseTarget(){
+        PeanutTarget[] editions=PeanutTarget.values();
+        String[] options=new String[editions.length];
+        String[] installed=new String[editions.length];
+        for(int i=0;i<editions.length;i++){
+            installed[i]=TargetChoice.installed(this,editions[i]);
+            options[i]=editions[i].label+(installed[i]==null?"（未安装或已停用）":"  "+installed[i]);
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("选择花生版本")
+            .setSingleChoiceItems(options,preferred==null?-1:preferred.ordinal(),(dialog,which)->{
+                dialog.dismiss();
+                if(which<0||which>=editions.length||busy||restartPending||awaitingLibrary)return;
+                PeanutTarget choice=editions[which];
+                if(TargetChoice.installed(this,choice)==null){output.setText("该版本未安装或已停用，未更改选择。");return;}
+                try{new TargetChoice(this).write(choice);preferred=choice;}
+                catch(Exception e){output.setText("版本选择保存失败，未切换。");return;}
+                output.setText("已选择"+choice.label+"。新启动的电视核心使用此版本；已运行的核心和游戏保持不变。");
+                renderButtons();
+            }).setNegativeButton("取消",null).show();
+    }
+
     private void select1080(){
         Bundle selected=lastSnapshot;
         if(selected==null||!selected.getBoolean("manual1080")||busy||!compatible)return;
@@ -186,6 +220,9 @@ public final class MainActivity extends Activity {
         if (!compatible) return "请先切换到当前核心版本";
         Bundle s=lastSnapshot;
         if (s==null) return "电视输出未确认，请刷新状态";
+        if(preferred==null)return "请重新选择花生版本";
+        if(s.containsKey("targetPackage") && PeanutTarget.parse(s.getString("targetPackage"))!=preferred)
+            return "已保存新版本。退出游戏后重启核心，才会使用新版本";
         if ("QUEUED_OR_RUNNING".equals(s.getString("taskState"))) return "核心正在处理上一项操作";
         String state=s.getString("state","");
         if ("WAIT_UNLOCK".equals(state)) return "请先解锁手机，再刷新状态";
@@ -274,6 +311,10 @@ public final class MainActivity extends Activity {
         IRootControl service = remote;
         long targetGeneration=lastSnapshot==null?-1:lastSnapshot.getLong("generation",-1);
         boolean passive=request==Request.CACHED||request==Request.FOCUS_READ;
+        if((request==Request.OPEN_LIBRARY||request==Request.RETURN_FOCUS)
+                && (libraryBlockedBy()!=null || TargetChoice.installed(this,preferred)==null)){
+            output.setText("目标版本不可用或核心状态已改变；未启动、未切换其他版本。");return;
+        }
         if (service == null || busy || (!compatible&&request!=Request.STATUS) || (passive&&cacheInFlight)) return;
         if(passive)cacheInFlight=true;else busy=true;
         long attempt = generation;
