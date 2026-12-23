@@ -103,15 +103,15 @@ final class ExternalDisplayActions {
         for(int i=0;i<2;i++){
             var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),id,edition);
             var plan=TvHandoff.plan(run("/system/bin/am","stack","list"),id,front,edition);
-            if(i==0 && (!gameProcessAbsent(edition==PeanutTarget.STABLE?PeanutTarget.TEST:PeanutTarget.STABLE)
-                    || (plan.op()==TvHandoff.Operation.LAUNCH && !gameProcessAbsent(edition))))
-                throw new IllegalStateException("running game or unknown process state");
             if(plan.op()==TvHandoff.Operation.BLOCK || (focusOnly && plan.op()!=TvHandoff.Operation.FOCUS) || (previous!=null && !previous.equals(plan))
                     || !identity.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)))
                     || !running.getAsBoolean())
                 throw new IllegalStateException("TV or task changed");
             previous=plan;
         }
+        if(previous.op()!=TvHandoff.Operation.FOCUS && (!gameProcessAbsent(edition==PeanutTarget.STABLE?PeanutTarget.TEST:PeanutTarget.STABLE)
+                || (previous.op()==TvHandoff.Operation.LAUNCH && !gameProcessAbsent(edition)) || !running.getAsBoolean()))
+            throw new IllegalStateException("running game or unavailable target before handoff");
         if(previous.op()==TvHandoff.Operation.MOVE)
             run("/system/bin/am","display","move-stack",Integer.toString(previous.root()),Integer.toString(id));
         else if(previous.op()==TvHandoff.Operation.LAUNCH)

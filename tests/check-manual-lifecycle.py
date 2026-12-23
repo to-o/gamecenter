@@ -148,6 +148,11 @@ check("TargetChoice.installed(context,edition)==null" in platform and
       "return null;" in choice and "PeanutTarget.parse(new String(file.readFully()" in choice and
       'target.pkg.equals(r.activityInfo.packageName)' in choice and 'PeanutTarget.LIBRARY_CLASS.equals' in choice,
       "only an installed available exact component may launch; no fallback")
+last_plan=handoff.index("previous=plan;")
+write_move=handoff.index('run("/system/bin/am","display","move-stack"')
+check(last_plan < handoff.index("!gameProcessAbsent(edition==PeanutTarget.STABLE?",last_plan) < write_move
+      and last_plan < handoff.index("!gameProcessAbsent(edition)",last_plan) < write_move,
+      "running-game guards execute after the final stack plan immediately before move/launch")
 print("TOTAL PASS:", passed, flush=True)
 # The real detached shell body is exercised against temporary mock data on Linux CI.
 if sys.platform.startswith("linux"):
