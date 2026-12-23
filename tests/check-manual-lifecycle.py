@@ -46,7 +46,7 @@ check('case "OPEN_LIBRARY" ->' in sources and "gameProcessAbsent()" in sources a
 check(len(list((root / ".github/workflows").glob("*.yml")))==2, "two CI workflows")
 check("stop.setEnabled(!busy && !restartPending);" in main and "confirmedStopped=true;" in main, "stop retry remains available and exit confirmation is separate")
 check("FLAG_KEEP_SCREEN_ON" not in main and "refreshTick" not in main and "postDelayed(this,3000)" not in main, "no cover forced wake or status polling")
-check("case CACHED -> service.getStatus(false)" in main and "listen(remote,false)" in main and "requestCached()" in main, "event-only cached UI and pause unsubscribe")
+check("case CACHED -> service.getStatus(false)" in main and "listen(remote,false)" in main and "requestCached()" in main, "event-only cached UI and visibility-based unsubscribe")
 check("oneway interface IStatusListener" in (app / "aidl/gamecenter/app/IStatusListener.aidl").read_text(), "one-way cache invalidation")
 check("if(next==null||!next.equals(before))notifyChange();" in sources, "unchanged callback filtering")
 handshake = main.split("private void handshake()", 1)[1].split("@Override public void onCreate", 1)[0]
@@ -93,7 +93,7 @@ check("card.getWindowVisibility()!=View.VISIBLE" in monitor and "display.getStat
       and "DisplayManager.EVENT_TYPE_DISPLAY_STATE" in monitor
       and "unregisterDisplayListener(displayListener)" in monitor and "onWindowVisibilityChanged" in monitor_card
       and "onDetachedFromWindow" in monitor_card and "else retirePageConnection();" in monitor,
-      "observe only the lit visible window's own display, stop on hide/pause")
+      "observe only the lit visible window's own display, suspend on hide or screen off")
 suspend=monitor.split("private void suspendSamples()",1)[1].split("private void foreground()",1)[0]
 check("request++" in suspend and "handler.removeCallbacks(next)" in suspend
       and "if(hasSample){\n            temperaturePending=detailsOpen;" in suspend
@@ -137,6 +137,19 @@ check('case "CONFIRM_REPLUG" -> query(CoreService.Command.CONFIRM_REPLUG,true,ex
 check('hdmiMode.armSameTv(' in platform and platform.count('hdmiMode.armSameTv(')==1
       and platform.index('prepareManualReplug(')<platform.index('hdmiMode.armSameTv(')<platform.index('int replugSink(')
       and 'ExternalDisplayActions.requireSafe(target,s.frontend());' in platform, "vendor preparation is isolated from automatic/in-game writes")
+check("手柄焦点" not in main+dashboard and "系统输入焦点" in main,"window focus is not represented as a physical gamepad binding")
+check('data.getString("foregroundObserver"' in dashboard and 'case "UNAVAILABLE"' in dashboard and 'case "RECONNECTING"' in dashboard,"surface stale or reconnecting foreground observer without writing")
+check(gate.index("!explicit&&access==MonitorAccess.OFF")<gate.index("prefs.contains(PENDING_BIND)"),"explicit monitoring opt-out takes precedence over incomplete bind")
+restore=main.split("private void restoreExisting",1)[1].split("private void handshake()",1)[0]
+check("handshake()" in restore and all(x not in restore for x in ["RootService.bind","persist(","query(Request.START"]),"passive reattachment only uses existing binder")
+handshake=main.split("private void handshake()",1)[1].split("public void onCreate",1)[0]
+check(all("return;" in handshake[handshake.index(x):handshake.index(y)] for x,y in [
+    ('if("CLEANUP_REQUIRED".equals(life)','if("RUNNING".equals(life)'),('if("RUNNING".equals(life)','if(observing')])
+    and handshake.index("if(observing")<handshake.index("persist(true)")<handshake.index("query(Request.START)"),"observed or already-running core cannot replay start")
+check("super.onStart();started=true;monitor.resume()" in main and "started=false;updateUiObservation();monitor.pause();" in main
+      and "void onPause()" not in main, "visible unfocused cover may continue existing authorized monitoring; stop retires it")
+busy=monitor.split('b.getBoolean("busy",false)',1)[1].split("long at=",1)[0]
+check("++busyCount>=4" in busy and "handler.postDelayed(next" in busy and "saveAccess" not in busy,"bounded BUSY retry returns without changing grant")
 # The reader uses only JDK APIs; run its production event loop without a phone.
 import subprocess, tempfile
 with tempfile.TemporaryDirectory() as d:

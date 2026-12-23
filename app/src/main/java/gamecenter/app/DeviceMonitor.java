@@ -194,6 +194,7 @@ final class DeviceMonitor implements AutoCloseable {
     private boolean beginConsent(boolean explicit){
         synchronized(CONSENT_LOCK){
             access=readAccess();
+            if(!explicit&&access==MonitorAccess.OFF){notice="";show(null);return false;}
             if(processBindOwner!=null||(!explicit&&prefs.contains(PENDING_BIND))){
                 notice="上次监测连接尚未确认，点击重新连接。";retryManually=true;show(null);return false;
             }

@@ -325,6 +325,13 @@ public final class CoreTests {
         String internal="    mBaseDisplayInfo=DisplayInfo{\"Built-in\", displayId 0, type INTERNAL}";
         var displays=SystemObservation.displays(internal+"\n"+hdmiLine);
         check(displays.known()&&displays.target().id()==11,"physical HDMI detection");
+        String namedTv=hdmiLine.replace("HDMI 屏幕","海信电视");
+        check(SystemObservation.displays(namedTv).equals(displays),"named trusted physical external, no HDMI string");
+        check(SystemObservation.displays(namedTv.replace("type EXTERNAL","type WIFI")).target()==null,"unrelated wireless display not accepted");
+        check(SystemObservation.displays(namedTv.replace("type EXTERNAL","type VIRTUAL")).target()==null,"nonphysical virtual display not accepted");
+        check(!SystemObservation.displays(namedTv.replace("port=1","port=unknown")).known(),"unknown physical port not accepted");
+        check(!SystemObservation.displays(namedTv.replace("FLAG_TRUSTED","FLAG_PRIVATE")).known(),"private non-HDMI named target rejected");
+        check(!SystemObservation.displays(namedTv+"\n"+hdmiLine.replace("displayId 11","displayId 12")).known(),"two physical outputs ambiguous by identity, not name");
         var oneUiHdmi=SystemObservation.displays(hdmiLine.replace("physical:test","local:123456"));
         check(oneUiHdmi.known()&&oneUiHdmi.target().uniqueId().equals("local:123456"),"One UI local physical display ID");
         check(!SystemObservation.displays(hdmiLine.replace("physical:test","virtual:123456")).known(),"virtual unique ID rejected");

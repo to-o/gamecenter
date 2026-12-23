@@ -316,7 +316,13 @@ final class ControlCenterView extends LinearLayout {
         signal.setContentDescription("HDMI 实际物理输出："+physicalLabel);
         signal.setTextColor(physical&&data.getBoolean("physical1080p60")?GOOD:TEXT);
         artwork.setSignal(physical);
-        set(tvNote, switch(front){
+        String observer=valid?data.getString("foregroundObserver",""):"";
+        String observerHint=switch(observer){
+            case "RECONNECTING" -> "前台监听正在重连；以下为上次读数。";
+            case "UNAVAILABLE" -> "前台监听已断开；以下为上次读数，可手动刷新。";
+            default -> "";
+        };
+        set(tvNote,(observerHint.isEmpty()?"":observerHint+"\n")+switch(front){
             case "EMPTY" -> canOpen?"电视空闲，可以打开花生。":"电视已检测到，等待核心就绪。";
             case "LIBRARY" -> "花生游戏库在电视前台。"+MainActivity.focusLabel(data)+"。";
             case "GAME" -> "游戏在电视前台。"+MainActivity.focusLabel(data)+"。";

@@ -8,6 +8,9 @@ public final class SystemObservation {
     private SystemObservation() {}
     private static final Pattern DISPLAY = Pattern.compile(
         "mBaseDisplayInfo=DisplayInfo\\{\"([^\"]*)\", displayId (\\d+),");
+    private static final Pattern EXTERNAL=Pattern.compile("\\btype EXTERNAL(?:[, }]|$)");
+    private static final Pattern TRUSTED=Pattern.compile("\\bFLAG_TRUSTED\\b");
+    private static final Pattern PORT=Pattern.compile("\\baddress \\{port=[0-9]{1,3}(?:[,}])");
     private static final Pattern UID = Pattern.compile("uniqueId \"((?:physical|local):[^\"]+)\"");
     private static final Pattern TASK_DISPLAY = Pattern.compile("^Display #(\\d+) .*");
     private static final Pattern TOP = Pattern.compile("topResumedActivity=ActivityRecord\\{[^}]*? u\\d+ (\\S+) t\\d+");
@@ -24,10 +27,13 @@ public final class SystemObservation {
             if (!m.find()) continue;
             recognized = true;
             int id = Integer.parseInt(m.group(2));
-            if (id <= 1 || !m.group(1).toLowerCase(Locale.ROOT).contains("hdmi")) continue;
-            Matcher unique = UID.matcher(line);
-            if (!line.contains("FLAG_TRUSTED") || !line.contains("type EXTERNAL")
-                || !line.contains("address {port=") || !unique.find() || !isPhysicalUniqueId(unique.group(1)))
+            if(id<=1)continue;
+            // Friendly names are localized and user-controlled. Only parse structural fields after the name.
+            String fields=line.substring(m.end());
+            boolean external=EXTERNAL.matcher(fields).find();
+            if(!external&&!m.group(1).toLowerCase(Locale.ROOT).contains("hdmi"))continue;
+            Matcher unique=UID.matcher(fields);
+            if(!external||!TRUSTED.matcher(fields).find()||!PORT.matcher(fields).find()||!unique.find()||!isPhysicalUniqueId(unique.group(1)))
                 return new Displays(false,null);
             targets.add(new Hdmi(id,unique.group(1)));
         }

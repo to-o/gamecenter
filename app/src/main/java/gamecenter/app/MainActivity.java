@@ -187,8 +187,8 @@ public final class MainActivity extends Activity {
         refresh.setEnabled(remote != null && !busy && !restartPending);
         String blocked = libraryBlockedBy();
         library.setText(switch(homeAction(lastSnapshot)){
-            case RETURN -> "手柄切回电视";
-            case CHECK, NONE -> "确认手柄焦点";
+            case RETURN -> "输入焦点切回电视";
+            case CHECK, NONE -> "确认系统输入焦点";
             default -> "在电视打开花生";
         });
         library.setEnabled(blocked==null);
@@ -254,14 +254,14 @@ public final class MainActivity extends Activity {
         }
         return switch(front){
             case "OTHER" -> "电视被其他应用占用，未确认打开花生。";
-            case "EMPTY" -> "未确认花生已在电视前台，未确认手柄焦点。";
-            default -> "未确认电视前台或手柄焦点，请检查 HDMI 并刷新。";
+            case "EMPTY" -> "未确认花生已在电视前台，未确认系统输入焦点。";
+            default -> "未确认电视前台或系统输入焦点，请检查 HDMI 并刷新。";
         };
     }
     static String focusLabel(Bundle s){return switch(s.getString("tvFocus","UNKNOWN")){
-        case "TV" -> "手柄焦点：电视上的花生";
-        case "ELSEWHERE" -> "手柄焦点：其他屏幕";
-        default -> "手柄焦点：未确认";
+        case "TV" -> "系统输入焦点：电视上的花生";
+        case "ELSEWHERE" -> "系统输入焦点：其他屏幕";
+        default -> "系统输入焦点：未确认";
     };}
     static gamecenter.core.TvHandoff.HomeAction homeAction(Bundle s){
         if(s==null)return gamecenter.core.TvHandoff.HomeAction.NONE;
@@ -321,7 +321,7 @@ public final class MainActivity extends Activity {
             output.setText(switch(request) {
                 case START -> "正在启动核心并检测电视…";
                 case OPEN_LIBRARY -> "正在将花生送到电视…";
-                case RETURN_FOCUS -> "正在核对电视并切回手柄焦点…";
+                case RETURN_FOCUS -> "正在核对电视并切回系统输入焦点…";
                 default -> "正在核对设备状态…";
             });
             renderButtons();
