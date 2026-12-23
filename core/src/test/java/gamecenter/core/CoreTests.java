@@ -259,7 +259,64 @@ public final class CoreTests {
             check(cmd(c,START).mode()==CoreService.ModeStatus.NO_TARGET && noTarget.calls.get()==0,"missing EDID target untouched");
         }
     }
+    private static void testStability() throws Exception {
+        for(int outcome:new int[]{0,1,2}){
+            Fake p=new Fake(snap(UHD,Frontend.EMPTY)){
+                public CoreService.ModeReceipt requestPhysicalMode(Snapshot s)throws Exception {
+                    calls.incrementAndGet();if(outcome==0)throw new CoreService.ModeBlocked();
+                    if(outcome==1)throw new java.io.IOException("unconfirmed");return CoreService.ModeReceipt.SUBMITTED;
+                }};
+            try(CoreService c=new CoreService(p,25)){
+                cmd(c,START);for(int n=0;n<5;n++)observed(c);
+                check(p.calls.get()==1,"no replay from callback storms "+outcome);
+                p.snapshot=snap(UHD,Frontend.UNKNOWN);observed(c);p.snapshot=snap(UHD,Frontend.LIBRARY);observed(c);
+                check(p.calls.get()==1,"unknown task is not an observed safe edge "+outcome);
+                for(int n=0;n<3;n++){
+                    p.snapshot=snap(UHD,Frontend.GAME);observed(c);p.snapshot=snap(UHD,Frontend.LIBRARY);observed(c);
+                }
+                check(p.calls.get()==(outcome==0?2:1),"one retry only on confirmed zero-write and safe edge "+outcome);
+            }
+        }
+        final class P extends Fake {
+            boolean marker,normalJournal=true;
+            P(){super(snap(UHD,Frontend.LIBRARY));}
+            public boolean cleanupPending(){return marker;}
+            public void setCleanupPending(boolean b){marker=b;}
+            public boolean restoreDisplay(){
+                if(snapshot.hdmi()==null||!snapshot.hdmi().uniqueId().equals(UHD.uniqueId())||snapshot.frontend()!=Frontend.LIBRARY)return false;
+                normalJournal=false;return true;
+            }
+        }
+        P p=new P();
+        try(CoreService c=new CoreService(p,20)){
+            check(cmd(c,START).lifecycle()==CoreService.Lifecycle.RUNNING&&p.normalJournal,"normal live journal is not a failed stop");
+            p.snapshot=snap(null,Frontend.EMPTY);observed(c);
+            check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED&&p.marker,"persist failed STOP");
+            check(cmd(c,START).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED,"START cannot erase pending cleanup");
+        }
+        try(CoreService c=new CoreService(p,20)){
+            check(cmd(c,STATUS).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED,"recreated core sees incomplete stop");
+            p.snapshot=snap(new Display(UHD.id(),"physical:B",1920,1080,60,60),Frontend.LIBRARY);
+            check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED,"different sink cannot complete cleanup");
+            p.snapshot=snap(HD,Frontend.GAME);check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED,"game prevents stop cleanup");
+            p.snapshot=snap(HD,Frontend.LIBRARY);check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.STOPPED&&!p.marker,"verified cleanup clears marker");
+        }
+        class R implements CheckedRestore.Access{
+            int ids,writes,reads,loseAt,changeAt;String v="own";
+            public boolean identity(){return ++ids!=loseAt;}
+            public String read(){if(++reads==changeAt)v="external";return v;}
+            public boolean same(String a,String b){return java.util.Objects.equals(a,b);}
+            public void guard(){}public void write(String next){writes++;v=next;}
+        }
+        R r=new R();check(CheckedRestore.finish(r,"own",null)&&r.writes==1&&r.v==null,"verified owned value restored");
+        r=new R();r.v="external";check(CheckedRestore.finish(r,"own",null)&&r.writes==0,"verified external value not overwritten");
+        r=new R();r.v="external";r.loseAt=3;check(!CheckedRestore.finish(r,"own",null)&&r.writes==0,"lost identity before forget keeps row");
+        r=new R();r.loseAt=5;check(!CheckedRestore.finish(r,"own",null)&&r.writes==0,"lost identity before restore keeps row");
+        r=new R();r.changeAt=3;check(!CheckedRestore.finish(r,"own",null)&&r.writes==0,"external change before restore keeps row");
+        r=new R();r.loseAt=7;check(!CheckedRestore.finish(r,"own",null)&&r.writes==1,"lost identity after write keeps row");
+    }
     public static void main(String[] args) throws Exception {
+        testStability();
         check(ManualRunIntent.allowed(ManualRunIntent.encode(true)), "manual run authorization");
         check(!ManualRunIntent.allowed(ManualRunIntent.encode(false)), "manual stop revokes authorization");
         check(!ManualRunIntent.allowed("AUTO_RUN\n")&&!ManualRunIntent.allowed("AUTO_STOP\n"), "legacy automatic intent rejected");

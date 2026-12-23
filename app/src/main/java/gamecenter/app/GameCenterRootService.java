@@ -63,7 +63,7 @@ public final class GameCenterRootService extends RootService {
         platform = new DiagnosticPlatform(this);
         platform.setStatusChanged(this::publishStatus);
         core = new CoreService(platform);
-        foreground = new ForegroundObserver(core::onForegroundChanged);
+        foreground = new ForegroundObserver(core::onForegroundChanged,this::publishStatus);
         platform.register(core::onObservationChanged,core::onDisplayRemoved);
     }
     private void authorize() {
@@ -100,7 +100,9 @@ public final class GameCenterRootService extends RootService {
             CoreIdentity.put(b);
             Task t=lastTask;b.putLong("taskId",t.id());b.putString("taskState",t.state());
             b.putInt("pid",Process.myPid());b.putInt("rootUid",Process.myUid());
-            b.putString("lifecycle",state.lifecycle().name());
+            b.putString("lifecycle", state.lifecycle().name());
+            b.putBoolean("cleanupRequired",state.lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED);
+            b.putString("foregroundObserver",foreground.health());
             b.putLong("generation",state.generation());
             b.putString("state", state.state().name());
             b.putString("reason", state.reason());

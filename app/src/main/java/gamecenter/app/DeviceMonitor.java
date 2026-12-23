@@ -26,7 +26,7 @@ final class DeviceMonitor implements AutoCloseable {
     private static final String LEGACY_ALLOWED="monitor_allowed", ACCESS="monitor_access";
     // Android Activities can overlap during a fold. Serialize reading and the pre-bind latch.
     private static final Object CONSENT_LOCK=new Object();
-    private static final long INTERVAL_MS=2000, ROOT_TIMEOUT_MS=15000, SAMPLE_TIMEOUT_MS=1800, DETAIL_TIMEOUT_MS=3200;
+    private static final long HOME_INTERVAL_MS=5000,DETAIL_INTERVAL_MS=2000, ROOT_TIMEOUT_MS=15000, SAMPLE_TIMEOUT_MS=1800, DETAIL_TIMEOUT_MS=3200;
     private final Activity activity;
     private final DeviceStatusCard card;
     private final android.content.SharedPreferences prefs;
@@ -40,10 +40,13 @@ final class DeviceMonitor implements AutoCloseable {
     private ServiceConnection binding;
     private MonitorAccess access;
     private String notice="";
+    private boolean retryManually; private int busyCount;
+    private final Runnable uiVisibilityChanged;
     private IDeviceTelemetry remote;
     private long generation, request, detailsEpoch;
 
-    DeviceMonitor(Activity activity, DeviceStatusCard card){
+    DeviceMonitor(Activity activity, DeviceStatusCard card,Runnable uiVisibilityChanged){
+        this.uiVisibilityChanged=uiVisibilityChanged;
         this.activity=activity;
         this.card=card;
         prefs=activity.getSharedPreferences("device_monitor",Context.MODE_PRIVATE);
@@ -155,6 +158,7 @@ final class DeviceMonitor implements AutoCloseable {
         }
     }
     private void foreground(){
+        uiVisibilityChanged.run();
         if(!visible||closed)return;
         if(!canRead()){suspendSamples();return;}
         if(remote!=null){
@@ -181,12 +185,38 @@ final class DeviceMonitor implements AutoCloseable {
         closed=true;
         retirePageConnection();
     }
-    private void retirePageConnection(){
-        // On a fold/window transition preserve a previous grant only when the
-        // real service already connected and the attempt was retired by UI, not failure.
-        if(connecting&&previousGrant&&remote!=null&&readAccess()==MonitorAccess.RETRY)
-            saveAccess(MonitorAccess.GRANTED);
-        disconnect();
+    private void retirePageConnection(){disconnect();}
+    private static final String PENDING_BIND="pending_bind_token";
+    private static String processBindOwner;
+    private String localBindOwner;
+
+    // Keep a prior grant separate from a durable, single-use prompt latch.
+    private boolean beginConsent(boolean explicit){
+        synchronized(CONSENT_LOCK){
+            access=readAccess();
+            if(processBindOwner!=null||(!explicit&&prefs.contains(PENDING_BIND))){
+                notice="上次监测连接尚未确认，点击重新连接。";retryManually=true;show(null);return false;
+            }
+            if(!explicit&&(retryManually||!access.automatic())){show(null);return false;}
+            previousGrant=access==MonitorAccess.GRANTED;
+            String id=java.util.UUID.randomUUID().toString();
+            android.content.SharedPreferences.Editor edit=prefs.edit().putString(PENDING_BIND,id);
+            if(!previousGrant)edit.putString(ACCESS,MonitorAccess.RETRY.name());
+            if(!edit.commit()){notice="未保存连接记录，未请求权限。";retryManually=true;show(null);return false;}
+            if(!previousGrant)access=MonitorAccess.RETRY;
+            processBindOwner=localBindOwner=id;return true;
+        }
+    }
+    private boolean completeConsent(){
+        synchronized(CONSENT_LOCK){
+            String id=localBindOwner;
+            if(id==null||!id.equals(processBindOwner)||!id.equals(prefs.getString(PENDING_BIND,""))||readAccess()==MonitorAccess.OFF)return false;
+            if(!prefs.edit().remove(PENDING_BIND).putString(ACCESS,MonitorAccess.GRANTED.name()).commit())return false;
+            access=MonitorAccess.GRANTED;processBindOwner=localBindOwner=null;return true;
+        }
+    }
+    private void releaseConsentOwner(){
+        synchronized(CONSENT_LOCK){if(localBindOwner!=null&&localBindOwner.equals(processBindOwner))processBindOwner=null;localBindOwner=null;}
     }
     private MonitorAccess readAccess(){
         try{
@@ -203,7 +233,7 @@ final class DeviceMonitor implements AutoCloseable {
     private void show(Bundle sample){hasSample=sample!=null;card.reading(sample,access,connecting,notice);}
     private void toggle(){
         if(!visible||closed)return;
-        if(access==MonitorAccess.GRANTED||binding!=null){
+        if(binding!=null || (access==MonitorAccess.GRANTED&&!retryManually)){
             disconnect();
             notice=saveAccess(MonitorAccess.OFF)?"":"已停用；未确认保存。";
             show(null);
@@ -231,17 +261,9 @@ final class DeviceMonitor implements AutoCloseable {
 
     private void bind(boolean explicit){
         if(!surfaceVisible()||binding!=null||!activity.hasWindowFocus())return;
-        synchronized(CONSENT_LOCK){
-            access=readAccess();
-            if(!explicit&&!access.automatic()){show(null);return;}
-            previousGrant=access==MonitorAccess.GRANTED;
-            if(!saveAccess(MonitorAccess.RETRY)){
-                notice="未保存授权状态，未请求 Root。";
-                show(null);
-                return;
-            }
-        }
+        if(!beginConsent(explicit))return;
         notice="";
+        retryManually=false;busyCount=0;
         long token=++generation;
         ServiceConnection conn=new ServiceConnection(){
             @Override public void onServiceConnected(ComponentName name,IBinder binder){
@@ -289,6 +311,12 @@ final class DeviceMonitor implements AutoCloseable {
         if(readAccess()==MonitorAccess.OFF){fail("");return;}
         inFlight=false;
         handler.removeCallbacks(sampleDeadline);
+        if(b!=null&&b.getInt("protocol",-1)==TelemetryRootService.PROTOCOL&&b.getBoolean("busy",false)){
+            if(details)temperaturePending=detailsOpen;
+            if(++busyCount>=4){fail("监测服务忙，可稍后重新连接。");return;}
+            handler.removeCallbacks(next);handler.postDelayed(next,busyCount*400L);return;
+        }
+        busyCount=0;
         long at=b==null?-1:b.getLong("readAt",-1);
         long age=SystemClock.elapsedRealtime()-at;
         if(b==null||b.getInt("protocol")!=TelemetryRootService.PROTOCOL||at<0||age<0||age>deadline){
@@ -301,7 +329,7 @@ final class DeviceMonitor implements AutoCloseable {
             return;
         }
         if(connecting){
-            if(!saveAccess(MonitorAccess.GRANTED)){
+            if(!completeConsent()){
                 fail("未保存授权状态；可在首页重试。");
                 return;
             }
@@ -311,17 +339,17 @@ final class DeviceMonitor implements AutoCloseable {
         notice="";
         show(b);
         if(details&&detailsOpen&&temperatureRequest==detailsEpoch)card.temperatures(b,false);
-        handler.postDelayed(next,Math.max(0,INTERVAL_MS-age));
+        handler.postDelayed(next,Math.max(0,(detailsOpen?DETAIL_INTERVAL_MS:HOME_INTERVAL_MS)-age));
     }
     private void fail(String reason){
         disconnect();
-        if(readAccess()!=MonitorAccess.OFF)saveAccess(MonitorAccess.RETRY);
-        else access=MonitorAccess.OFF;
+        retryManually=true;access=readAccess();
         notice=reason;
         show(null);
         card.temperatures(null,false);
     }
     private void disconnect(){
+        releaseConsentOwner();
         generation++;
         connecting=false;
         inFlight=false;

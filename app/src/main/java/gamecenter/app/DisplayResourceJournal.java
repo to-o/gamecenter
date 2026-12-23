@@ -124,17 +124,18 @@ final class DisplayResourceJournal {
         for(var e:new ArrayList<>(entries.entrySet())){
             Entry row=e.getValue();
             if(!row.unique().equals(target.uniqueId()))continue;
-            String actual=readValue(row.kind(),target.id());
-            // No change required, or another component changed the value. Do not overwrite.
-            if(!same(row.kind(),actual,row.applied())){
-                entries.remove(e.getKey());save(entries);continue;
-            }
-            var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id());
-            if(front!=CorePolicy.Frontend.EMPTY&&front!=CorePolicy.Frontend.LIBRARY)return false;
-            ExternalDisplayActions.requireSafe(target,front);
-            if(!same(row.kind(),actual,readValue(row.kind(),target.id())))return false;
-            write(row.kind(),target.id(),row.previous());
-            if(!same(row.kind(),row.previous(),readValue(row.kind(),target.id())))return false;
+            if(!gamecenter.core.CheckedRestore.finish(new gamecenter.core.CheckedRestore.Access(){
+                public boolean identity() throws Exception{
+                    return current.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)));
+                }
+                public String read() throws Exception{return readValue(row.kind(),target.id());}
+                public boolean same(String a,String b){return DisplayResourceJournal.same(row.kind(),a,b);}
+                public void guard() throws Exception{
+                    var front=SystemObservation.frontend(SystemProbe.read(SystemProbe.Query.ACTIVITY),target.id());
+                    ExternalDisplayActions.requireSafe(target,front);
+                }
+                public void write(String value) throws Exception{DisplayResourceJournal.write(row.kind(),target.id(),value);}
+            },row.applied(),row.previous()))return false;
             entries.remove(e.getKey());save(entries);
         }
         return entries.isEmpty();

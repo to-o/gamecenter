@@ -84,8 +84,32 @@ public final class MainActivity extends Activity {
         }
     }; }
     /** Old daemons understand getStatus(false). Do not send new methods or START before handshake. */
+    private static final String SAVED_CORE="existing_core_handle";
+    private IBinder restoredBinder;
+    private IBinder.DeathRecipient restoredDeath;
+    private boolean checkOnly;
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);
+        if(remote!=null&&compatible)out.putBinder(SAVED_CORE,remote.asBinder());
+    }
+    private void forgetRestored(){
+        if(restoredBinder!=null&&restoredDeath!=null){try{restoredBinder.unlinkToDeath(restoredDeath,0);}catch(RuntimeException ignored){}}
+        restoredBinder=null;restoredDeath=null;
+    }
+    private void restoreExisting(Bundle saved){
+        if(saved==null)return;
+        IBinder b=saved.getBinder(SAVED_CORE);if(b==null||!b.isBinderAlive())return;
+        restoredBinder=b;restoredDeath=()->runOnUiThread(()->{
+            if(destroyed||restartPending||restoredBinder!=b)return;
+            forgetRestored();remote=null;compatible=false;requested=false;busy=false;generation++;
+            lastSnapshot=null;confirmedStopped=false;output.setText("原核心连接中断，运行状态未知。");renderButtons();
+        });
+        try{b.linkToDeath(restoredDeath,0);}catch(android.os.RemoteException e){forgetRestored();return;}
+        remote=IRootControl.Stub.asInterface(b);requested=true;generation++;checkOnly=true;handshake();
+    }
     private void handshake(){
         IRootControl service=remote;
+        final boolean observing=checkOnly;checkOnly=false;
         if(service==null)return;
         busy=true;renderButtons();
         long attempt=generation;
@@ -107,6 +131,21 @@ public final class MainActivity extends Activity {
                         : "未确认核心身份，未启动。请先「停止并恢复输出」，再启动电视模式。");
                     renderButtons();return;
                 }
+                String life=result.getString("lifecycle","");
+                if("CLEANUP_REQUIRED".equals(life)||result.getBoolean("cleanupRequired",false)){
+                    if(visible)listen(remote,true);
+                    output.setText("上次恢复尚未完成。接回原电视，退出游戏后点停止并恢复；不会重新启动。");renderButtons();return;
+                }
+                if("RUNNING".equals(life)){
+                    if(visible)listen(remote,true);
+                    output.setText("已连接正在运行的核心，未重启。");renderButtons();
+                    if(lastSnapshot.containsKey("physicalHdmi")){focusReadPending=true;drainFocusRead();}
+                    return;
+                }
+                if(observing || !"STOPPED".equals(life)){
+                    releaseBinding();remote=null;requested=false;compatible=false;lastSnapshot=null;generation++;
+                    confirmedStopped="STOPPED".equals(life);output.setText(confirmedStopped?"已确认电视业务停止。":"未确认核心状态，未启动。");renderButtons();return;
+                }
                 if(!persist(true)){renderButtons();return;}
                 if(visible)listen(remote,true);
                 query(Request.START);
@@ -119,8 +158,8 @@ public final class MainActivity extends Activity {
         dashboard = new ControlCenterView(this);
         cooler=new CoolerReader(this,dashboard);
         dashboard.coolerActions(cooler::toggle,cooler::leave);
-        monitor=new DeviceMonitor(this,dashboard.deviceStatus());
-        connect = dashboard.action("start", "启动电视模式", v -> connect());
+        monitor=new DeviceMonitor(this,dashboard.deviceStatus(),this::updateUiObservation);
+        connect = dashboard.action("start", "连接或启动电视模式", v -> connect());
         refresh = dashboard.action("refresh", "刷新状态", v -> query(Request.STATUS));
         library = dashboard.action("library", "在电视打开花生", v -> query(switch(homeAction(lastSnapshot)){
             case OPEN -> Request.OPEN_LIBRARY; case RETURN -> Request.RETURN_FOCUS; default -> Request.FOCUS_READ;
@@ -141,6 +180,7 @@ public final class MainActivity extends Activity {
         dashboard.requestApplyInsets();
         renderButtons();
         dashboard.initialFocus();
+        restoreExisting(saved);
     }
     private void renderButtons() {
         connect.setEnabled(!requested && !busy && !restartPending);
@@ -154,13 +194,13 @@ public final class MainActivity extends Activity {
         library.setEnabled(blocked==null);
         library.setStateDescription(blocked);
         dashboard.libraryAvailability(blocked==null);
-        boolean modeReady=remote!=null&&compatible&&!busy&&!restartPending&&!awaitingLibrary&&lastSnapshot!=null
+        boolean modeReady=remote!=null&&compatible&&!needsCleanup()&&!busy&&!restartPending&&!awaitingLibrary&&lastSnapshot!=null
             && lastSnapshot.getBoolean("manual1080") && !"QUEUED_OR_RUNNING".equals(lastSnapshot.getString("taskState"))
             && switch(lastSnapshot.getString("physicalModeStatus","")){
                 case "REQUESTING","REQUESTED","ALREADY_PREFERRED","REPLUG_ARMED","REPLUG_CLEANUP_FAILED" -> false; default -> true;};
         mode1080.setVisibility(modeReady?View.VISIBLE:View.GONE);
         mode1080.setEnabled(modeReady);
-        restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0);
+        restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0 && !needsCleanup());
         stop.setEnabled(!busy && !restartPending);
         dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), confirmedStopped);
         if(remote==null){lastSnapshot=null;awaitingLibrary=false;focusReadPending=false;}
@@ -168,7 +208,7 @@ public final class MainActivity extends Activity {
     }
     private void select1080(){
         Bundle selected=lastSnapshot;
-        if(selected==null||!selected.getBoolean("manual1080")||busy||!compatible)return;
+        if(needsCleanup()||selected==null||!selected.getBoolean("manual1080")||busy||!compatible)return;
         if(!selected.getBoolean("manualReplug")){query(Request.MANUAL_1080);return;}
         final long selectedSession=selected.getLong("generation",-1), selectedBinding=generation;
         new android.app.AlertDialog.Builder(this).setTitle("让这台电视重新握手？")
@@ -181,6 +221,7 @@ public final class MainActivity extends Activity {
             }).show();
     }
     private String libraryBlockedBy() {
+        if(needsCleanup())return "请先停止并恢复上次会话";
         if (busy || restartPending || awaitingLibrary) return "正在处理上一项操作";
         if (remote==null) return "请先启动电视模式";
         if (!compatible) return "请先切换到当前核心版本";
@@ -251,7 +292,6 @@ public final class MainActivity extends Activity {
             requested = false;
             stopOnly=false;
             releaseBinding();
-            persist(false);
             output.setText("连接失败：" + e.getClass().getSimpleName());
             renderButtons();
             return;
@@ -264,7 +304,6 @@ public final class MainActivity extends Activity {
                 stopOnly=false;
                 remote=null;
                 releaseBinding();
-                persist(false);
                 output.setText("Root 连接超时。请在小外屏检查 Magisk 授权；若授权窗口不可见，需使用独立 ADB/scrcpy 恢复通道。");
                 renderButtons();
             }
@@ -273,6 +312,7 @@ public final class MainActivity extends Activity {
     private void query(Request request) {
         IRootControl service = remote;
         long targetGeneration=lastSnapshot==null?-1:lastSnapshot.getLong("generation",-1);
+        boolean mayReconcile=compatible&&!needsCleanup();
         boolean passive=request==Request.CACHED||request==Request.FOCUS_READ;
         if (service == null || busy || (!compatible&&request!=Request.STATUS) || (passive&&cacheInFlight)) return;
         if(passive)cacheInFlight=true;else busy=true;
@@ -290,7 +330,7 @@ public final class MainActivity extends Activity {
             Bundle received=null;
             try {
                 received = switch(request) {
-                    case STATUS -> service.getStatus(compatible);
+                    case STATUS -> service.getStatus(mayReconcile);
                     case CACHED -> service.getStatus(false);
                     case FOCUS_READ -> service.execute("READ_TV_FOCUS",targetGeneration);
                     case MANUAL_1080, CONFIRM_REPLUG -> service.execute(request.name(),targetGeneration);
@@ -349,9 +389,13 @@ public final class MainActivity extends Activity {
             });
         });
     }
+    private boolean needsCleanup(){
+        return lastSnapshot!=null&&(lastSnapshot.getBoolean("cleanupRequired",false)
+            ||"CLEANUP_REQUIRED".equals(lastSnapshot.getString("lifecycle","")));
+    }
     private void stop() { stopForRestart(false); }
     private void stopForRestart(boolean restartAfter) {
-        if (busy || restartPending || (restartAfter && (remote==null||lastPid<=0))) return;
+        if (busy || restartPending || (restartAfter && (remote==null||lastPid<=0||needsCleanup()))) return;
         if (!persist(false)) return;
         IRootControl service = remote;
         if (service != null) {
@@ -437,6 +481,7 @@ public final class MainActivity extends Activity {
         restartBinder=null;restartDeath=null;restartPending=false;
     }
     private void releaseBinding() {
+        forgetRestored();
         ServiceConnection old=binding;
         binding=null;
         if(old!=null)try{RootService.unbind(old);}catch(RuntimeException ignored){}
@@ -444,6 +489,7 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
         if(monitor!=null)monitor.windowFocusChanged(focused);
+        updateUiObservation();
         if(focused && visible && compatible && lastSnapshot!=null && lastSnapshot.containsKey("physicalHdmi")
                 && ("GAME".equals(lastSnapshot.getString("frontend"))||"LIBRARY".equals(lastSnapshot.getString("frontend")))){
             focusReadPending=true;
@@ -458,22 +504,23 @@ public final class MainActivity extends Activity {
         if(dashboard!=null&&dashboard.back())return;
         super.onBackPressed();
     }
-    @Override protected void onResume(){
-        super.onResume();visible=true;
-        monitor.resume();
-        if(remote!=null&&compatible)listen(remote,true);
+    private boolean started;
+    private void updateUiObservation(){
+        View decor=getWindow().getDecorView();android.view.Display d=decor.getDisplay();
+        boolean now=started&&!destroyed&&decor.isAttachedToWindow()&&decor.getWindowVisibility()==View.VISIBLE
+                &&d!=null&&d.isValid()&&d.getState()==android.view.Display.STATE_ON;
+        if(now==visible)return;
+        visible=now;
+        if(now){if(remote!=null&&compatible)listen(remote,true);}
+        else{statusDirty=false;focusReadPending=false;uiHandler.removeCallbacks(refreshEvent);if(remote!=null)listen(remote,false);}
     }
-    @Override protected void onPause(){
-        monitor.pause();
-        visible=false;statusDirty=false;focusReadPending=false;uiHandler.removeCallbacks(refreshEvent);
-        if(remote!=null)listen(remote,false);
-        super.onPause();
-    }
+    @Override protected void onStart(){super.onStart();started=true;monitor.resume();updateUiObservation();}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(code,permissions,grants);
         if(code==CoolerReader.PERMISSION_REQUEST && cooler!=null)cooler.permissionResult(grants);
     }
     @Override protected void onStop(){
+        started=false;updateUiObservation();monitor.pause();
         if(cooler!=null)cooler.leave();
         super.onStop();
     }

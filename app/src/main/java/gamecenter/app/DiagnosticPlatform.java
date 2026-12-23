@@ -85,6 +85,45 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     }
     Bundle diagnostics() { return new Bundle(latest); }
     @Override public boolean runRequested(){return new RunIntentStore(context).read().run();}
+    private final android.util.AtomicFile cleanupFile=new android.util.AtomicFile(new java.io.File("/data/adb/gamecenter-stop-pending"));
+    @Override public boolean cleanupPending(){
+        // A receipt from an explicit STOP is distinct from a healthy live resource journal.
+        String path=cleanupFile.getBaseFile().getPath();
+        for(String name:new String[]{path,path+".new",path+".bak"}){
+            try{android.system.Os.lstat(name);return true;}
+            catch(android.system.ErrnoException e){if(e.errno!=android.system.OsConstants.ENOENT)return true;}
+            catch(RuntimeException e){return true;}
+        }
+        return false;
+    }
+    @Override public void setCleanupPending(boolean pending) throws Exception {
+        if(pending&&!cleanupPending()){
+            var out=cleanupFile.startWrite();
+            try{out.write(1);cleanupFile.finishWrite(out);}catch(Exception e){cleanupFile.failWrite(out);throw e;}
+        }else if(!pending)cleanupFile.delete();
+        if(cleanupPending()!=pending)throw new java.io.IOException("cleanup intent not confirmed");
+    }
+    @Override public CorePolicy.Snapshot observeForeground(CorePolicy.Snapshot last) throws Exception {
+        if(last==null||!last.available())return null;
+        var expected=last.hdmi();int id=expected.id();
+        // Read-only hint: no DRM EDID, journal or supported-mode scan. Writes always use fresh full guards.
+        var identity=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
+        if(!identity.known()||identity.target()==null||identity.target().id()!=id
+            ||!identity.target().uniqueId().equals(expected.uniqueId()))return null;
+        Display d=displays.getDisplay(id);
+        if(d==null||!d.isValid())return null;
+        var mode=d.getMode();
+        if(mode.getPhysicalWidth()!=expected.physicalWidth() || mode.getPhysicalHeight()!=expected.physicalHeight()
+            ||Float.compare(mode.getRefreshRate(),expected.physicalHz())!=0)return null;
+        var um=context.getSystemService(UserManager.class);
+        if(um==null||!um.isUserUnlocked())return null;
+        String activity=SystemProbe.read(SystemProbe.Query.ACTIVITY);
+        var front=SystemObservation.frontend(activity,id);
+        boolean safe=(expected.physicalUhd4k()||CorePolicy.isQhd(expected.physicalWidth(),expected.physicalHeight()))
+            && SystemObservation.safePhysicalModeTarget(activity,id,front);
+        var focus=TvHandoff.onTv(front)?TvHandoff.focus(SystemProbe.read(SystemProbe.Query.INPUT),id):TvHandoff.Focus.UNKNOWN;
+        return new CorePolicy.Snapshot(true,true,true,true,expected,front,focus,safe);
+    }
     @Override public boolean restoreDisplay() throws Exception {
         boolean resources=false,vendor=false;
         try{resources=displayResources.restore();}catch(Exception ignored){}

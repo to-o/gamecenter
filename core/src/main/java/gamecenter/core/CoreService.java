@@ -9,6 +9,9 @@ import static gamecenter.core.CorePolicy.*;
 public final class CoreService implements AutoCloseable {
     public interface Platform {
         Snapshot observe() throws Exception;
+        default boolean cleanupPending() {return false;}
+        default void setCleanupPending(boolean pending) throws Exception {}
+        default Snapshot observeForeground(Snapshot last) throws Exception {return observe();}
         default boolean runRequested() { return true; }
         /** Publish cache invalidation only; must not trigger a new observation. */
         default void statusChanged() {}
@@ -54,7 +57,7 @@ public final class CoreService implements AutoCloseable {
         int failedReads, display = -1, modeReadsLeft, libraryReads;
         // Null means never dispatched. Latch before calling the platform: even an exception may follow a write.
         ModeStatus receipt;
-        boolean manualQhd;
+        boolean manualQhd,autoBlocked,sawUnsafe,retried;
     }
     private final HdmiSession hdmi=new HdmiSession();
     private ScheduledFuture<?> replugDeadline;
@@ -76,6 +79,7 @@ public final class CoreService implements AutoCloseable {
         if (retryMillis < 1) throw new IllegalArgumentException("retryMillis");
         this.retryMillis = retryMillis;
         queue.setRemoveOnCancelPolicy(true);
+        if(platform.cleanupPending())set(State.DEGRADED,"previous stop needs cleanup",null,Action.NONE,0);
     }
     /** Queue cancellation is atomic with the beginning of execution.
      * Once running, do not claim cancellation; privileged operations may already have happened. */
@@ -99,7 +103,9 @@ public final class CoreService implements AutoCloseable {
                 try {
                     switch (command) {
                         case START -> {
-                            if (!active) { active = true; reset(); reconcile(); }
+                            if(status.lifecycle()==Lifecycle.CLEANUP_REQUIRED || platform.cleanupPending()){
+                                active=false;set(State.DEGRADED,"retry stop to finish prior cleanup",null,Action.NONE,0);
+                            }else if (!active) { active = true; reset(); reconcile(); }
                         }
                         case STOP -> {
                             stopDispatch();
@@ -119,8 +125,8 @@ public final class CoreService implements AutoCloseable {
     private Status inspectFocus(long expectedGeneration) {
         Status previous=status; Snapshot fresh=null;
         if(active&&!closed&&generation==expectedGeneration&&hdmi.identity!=null){
-            try{var read=platform.observe();
-                if(read.available()&&hdmi.identity.equals(read.hdmi().sessionKey()))fresh=read;
+            try{var read=platform.observeForeground(previous.observation());
+                if(read!=null&&read.available()&&hdmi.identity.equals(read.hdmi().sessionKey()))fresh=read;
             }catch(Exception ignored){/* An unconfirmed snapshot cannot authorize a write. */}
         }
         // Do not reconcile, dispatch, change mode, arm retries, or publish recursive notifications.
@@ -226,9 +232,17 @@ public final class CoreService implements AutoCloseable {
         }catch(Exception e){replugCleanupFailed=true;}
     }
     private void stopDispatch() {
-        active=false;finishReplug(null);reset();
+        active=false;
+        boolean marked=false;
+        try{platform.setCleanupPending(true);marked=true;}catch(Exception ignored){}
+        finishReplug(null);reset();
         boolean displayRestored=false;
-        try {displayRestored=platform.restoreDisplay();}catch(Exception ignored){}
+        try {
+            if(marked && platform.restoreDisplay()){
+                platform.setCleanupPending(false);
+                displayRestored=true;
+            }
+        }catch(Exception ignored){}
         if(displayRestored)replugCleanupFailed=false;
         if (displayRestored) set(State.STOPPED,"user stopped",null,Action.NONE,0);
         else set(State.DEGRADED,"display cleanup incomplete; reconnect TV or exit game and retry stop",null,Action.NONE,0);
@@ -239,7 +253,20 @@ public final class CoreService implements AutoCloseable {
         if(closed||!foregroundQueued.compareAndSet(false,true))return;
         try{queue.schedule(()->{
             foregroundQueued.set(false);
-            if(active&&hdmi.identity!=null)reconcile();
+            if(!active||hdmi.identity==null)return;
+            Snapshot last=status.observation();
+            if(last==null||hdmi.retry!=null||hdmi.libraryReads!=0||hdmi.modeReadsLeft!=0||replugDeadline!=null){reconcile();return;}
+            try{
+                Snapshot now=platform.observeForeground(last);
+                if(!platform.runRequested()||now==null||!now.available()||!now.hdmi().equals(last.hdmi())
+                   ||!hdmi.identity.equals(now.hdmi().sessionKey())||now.frontend()==Frontend.UNKNOWN
+                   || (physicalModeEligible(now) && (hdmi.receipt==null || (hdmi.autoBlocked&&!hdmi.retried&&hdmi.sawUnsafe)))){
+                    reconcile();return;
+                }
+                if(hdmi.autoBlocked&&(now.frontend()==Frontend.GAME||now.frontend()==Frontend.OTHER))hdmi.sawUnsafe=true;
+                State state=switch(now.frontend()){case GAME->State.GAMING;case LIBRARY,EMPTY->State.READY;default->State.DEGRADED;};
+                set(state,"refreshed TV foreground",now,Action.NONE,0);
+            }catch(Exception ignored){reconcile();}
         },500,TimeUnit.MILLISECONDS);}catch(RejectedExecutionException e){foregroundQueued.set(false);}
     }
     private final AtomicBoolean foregroundQueued=new AtomicBoolean();
@@ -249,6 +276,7 @@ public final class CoreService implements AutoCloseable {
         hdmi.display = -1;
         hdmi.failedReads = hdmi.modeReadsLeft = hdmi.libraryReads = 0;
         hdmi.receipt=null;hdmi.manualQhd=false;
+        hdmi.autoBlocked=hdmi.sawUnsafe=hdmi.retried=false;
         generation++;
     }
     private void cancelRetry() {
@@ -343,6 +371,14 @@ public final class CoreService implements AutoCloseable {
             hdmi.modeReadsLeft=0;
             return;
         }
+        if(hdmi.receipt==ModeStatus.REQUEST_BLOCKED && hdmi.autoBlocked && !hdmi.retried){
+            if(!physicalModeEligible(s)){
+                // Only an affirmative observation of a protected game/foreign foreground is an edge.
+                if(s.frontend()==Frontend.GAME || s.frontend()==Frontend.OTHER)hdmi.sawUnsafe=true;
+            }else if(hdmi.sawUnsafe){
+                hdmi.retried=true;hdmi.receipt=null;hdmi.modeReadsLeft=0;
+            }
+        }
         if(hdmi.receipt!=null){
             // Callback storms can show success immediately but do not consume the timed read budget.
             if(tick && hdmi.modeReadsLeft>0)hdmi.modeReadsLeft--;
@@ -352,6 +388,7 @@ public final class CoreService implements AutoCloseable {
         requestMode(s,false);
     }
     private void requestMode(Snapshot s,boolean manual){
+        hdmi.autoBlocked=false;hdmi.sawUnsafe=false;
         hdmi.receipt=ModeStatus.REQUESTING;
         set(State.CONFIGURING,"checking 1080p60 preference",s,Action.PREFER_HDMI_MODE,1);
         try {
@@ -360,7 +397,7 @@ public final class CoreService implements AutoCloseable {
                 case ALREADY_PREFERRED -> ModeStatus.ALREADY_PREFERRED;
                 case TARGET_CHANGED -> ModeStatus.TARGET_CHANGED;
             };
-        } catch(ModeBlocked blocked){hdmi.receipt=ModeStatus.REQUEST_BLOCKED;}
+        } catch(ModeBlocked blocked){hdmi.receipt=ModeStatus.REQUEST_BLOCKED;hdmi.autoBlocked=!manual;}
           catch(Exception failure){hdmi.receipt=ModeStatus.REQUEST_FAILED;}
         // A preference receipt (even successful) is never proof of actual output. Exceptions may follow a write.
         hdmi.modeReadsLeft=3;

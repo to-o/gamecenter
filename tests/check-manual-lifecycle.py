@@ -73,12 +73,14 @@ check("new Intent(activity,TelemetryRootService.class)" in monitor and "CATEGORY
       and "GameCenterRootService" not in monitor+reader and "RunIntentStore" not in monitor+reader,
       "dedicated non-daemon capability, never HDMI")
 begin=monitor.split("private void bind(boolean explicit)",1)[1].split("private void sample()",1)[0]
-check("!explicit&&!access.automatic()" in begin and begin.index("saveAccess(MonitorAccess.RETRY)")<begin.index("RootService.bind(")
-      and "return prefs.edit().putString(ACCESS,next.name()).commit();" in monitor,
-      "one automatic attempt uses a durable latch before root")
-check("if(readAccess()==MonitorAccess.OFF)" in monitor and "if(connecting&&!hasSource)" in monitor
-      and "if(!saveAccess(MonitorAccess.GRANTED))" in monitor and "previousGrant&&remote!=null" in monitor,
-      "explicit off wins and cancelled UI reconnect can retain confirmed prior grant")
+gate=monitor.split("private boolean beginConsent",1)[1].split("private MonitorAccess readAccess()",1)[0]
+check("!explicit&&(retryManually||!access.automatic())" in gate and "!explicit&&prefs.contains(PENDING_BIND)" in gate
+      and "if(!edit.commit())" in gate and begin.index("if(!beginConsent(explicit))return;")<begin.index("RootService.bind("),
+      "durable prompt latch must succeed before automatic or explicit root binding")
+check("if(readAccess()==MonitorAccess.OFF)" in monitor and "if(connecting&&!hasSource)" in monitor and "if(!completeConsent())" in monitor
+      and "if(!previousGrant)edit.putString(ACCESS,MonitorAccess.RETRY.name())" in gate and "id.equals(prefs.getString(PENDING_BIND" in gate
+      and "readAccess()==MonitorAccess.OFF" in gate and "private void retirePageConnection(){disconnect();}" in monitor,
+      "explicit OFF and attempt ownership prevent stale grants; confirmed access survives incomplete bind")
 check("!surfaceVisible()||binding!=null||!activity.hasWindowFocus()" in begin
       and "surfaceVisible()&&(!connecting||previousGrant||activity.hasWindowFocus())" in monitor
       and "if(!canRead()){suspendSamples();return;}" in monitor
@@ -135,6 +137,12 @@ check('case "CONFIRM_REPLUG" -> query(CoreService.Command.CONFIRM_REPLUG,true,ex
 check('hdmiMode.armSameTv(' in platform and platform.count('hdmiMode.armSameTv(')==1
       and platform.index('prepareManualReplug(')<platform.index('hdmiMode.armSameTv(')<platform.index('int replugSink(')
       and 'ExternalDisplayActions.requireSafe(target,s.frontend());' in platform, "vendor preparation is isolated from automatic/in-game writes")
+# The reader uses only JDK APIs; run its production event loop without a phone.
+import subprocess, tempfile
+with tempfile.TemporaryDirectory() as d:
+    subprocess.run(["javac","--release","17","-encoding","UTF-8","-d",d,str(app/"java/gamecenter/app/ForegroundObserver.java"),
+                    str(Path(__file__).resolve().parent/"observer/ForegroundObserverTests.java")],check=True)
+    subprocess.run(["java","-cp",d,"gamecenter.app.ForegroundObserverTests"],check=True)
 print("TOTAL PASS:", passed, flush=True)
 # The real detached shell body is exercised against temporary mock data on Linux CI.
 if sys.platform.startswith("linux"):

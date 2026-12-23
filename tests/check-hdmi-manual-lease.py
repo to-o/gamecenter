@@ -77,6 +77,8 @@ b=33333333-3333-3333-3333-333333333333
 
 arm "$a"; finished; [ ! -e prop ]; [ "$(wc -l < trace)" -eq 2 ]; echo 'PASS detached expiry, absent restored'
 : > prop; arm "$b"; : > "stop-$b"; finished; [ -f prop ]; [ ! -s prop ]; rm prop; echo 'PASS early finish, empty restored distinctly'
+arm "$a"; printf '%s\n' disconnected > link/status; printf '%s\n' wrong-edid > link/edid; printf '%s\n' connected > link/status
+n=0; while [ -e owner ]; do n=$((n+1)); [ "$n" -le 22 ] || { echo "did not revoke before normal expiry"; exit 1; }; sleep 0.1; done; [ ! -e prop ]; printf '%s\n' mocked-hisense > link/edid; echo 'PASS live lease revoked on different EDID'
 arm "$a"; rm prop; finished; [ "$(tail -n 1 trace)" = "set:$target" ]; echo 'PASS firmware consumption, no redundant write'
 arm "$a"; printf '%s' external > prop; : > "stop-$a"; finished; [ "$(cat prop)" = external ]; echo 'PASS external replacement not overwritten'
 : > trace; launch "$b"; sleep 0.4; [ ! -e owner ]; [ ! -s trace ]; [ "$(cat prop)" = external ]; rm prop; echo 'PASS external original rejected'

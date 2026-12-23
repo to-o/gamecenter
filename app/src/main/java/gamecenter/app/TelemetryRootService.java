@@ -33,17 +33,21 @@ public final class TelemetryRootService extends RootService {
         allowedUid=getApplicationInfo().uid;
         if(allowedUid<10000)throw new SecurityException("invalid client uid");
     }
+    private static void busy(ITelemetrySample callback){
+        Bundle b=new Bundle();b.putInt("protocol",PROTOCOL);b.putBoolean("busy",true);
+        try{callback.onSample(b);}catch(android.os.RemoteException ignored){}
+    }
     private final IDeviceTelemetry.Stub api=new IDeviceTelemetry.Stub(){
         @Override public void readSample(boolean onDemandTemperature, ITelemetrySample callback){
             if(Binder.getCallingUid()!=allowedUid)throw new SecurityException("unauthorized telemetry caller");
-            if(callback==null||!reading.compareAndSet(false,true))return;
+            if(callback==null)return; if(!reading.compareAndSet(false,true)){busy(callback);return;}
             try{
                 io.execute(()->{
                     try{callback.onSample(read(onDemandTemperature));}
                     catch(android.os.RemoteException ignored){}
                     finally{reading.set(false);}
                 });
-            }catch(RejectedExecutionException ignored){reading.set(false);}
+            }catch(RejectedExecutionException ignored){reading.set(false);busy(callback);}
         }
     };
     @Override public IBinder onBind(Intent intent){return api;}

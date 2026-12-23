@@ -300,7 +300,7 @@ final class ControlCenterView extends LinearLayout {
             case "GAMING" -> "游戏中";
             case "DEGRADED" -> "操作受限";
             case "STOPPED" -> "服务已停止";
-            default -> stopped?"服务已停止":connected?"正在连接":"服务未启动";
+            default -> stopped?"服务已停止":connected?"正在连接":"未连接 · 状态未知";
         };
         int tone=pending?CYAN:mismatch||"DEGRADED".equals(state)?WARN:
             "READY".equals(state)||"GAMING".equals(state)?GOOD:MUTED;
@@ -325,7 +325,7 @@ final class ControlCenterView extends LinearLayout {
             default -> mismatch?"先在诊断与恢复中重启服务。":
                 known?"接上 HDMI 后将自动检测。":
                 pending?"等待系统回读实际输出。":
-                connected?"可从诊断与恢复手动刷新。":"启动服务后检测电视。";
+                connected?"可从诊断与恢复手动刷新。":"未连接核心，不能判断是否仍在运行。手动连接时若核心已退出，将启动。";
         });
         String reason=valid?data.getString("reason",""):"";
         String warning=valid?data.getString("migrationNotice",""):"";

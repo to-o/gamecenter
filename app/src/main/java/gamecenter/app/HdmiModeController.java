@@ -143,14 +143,19 @@ final class HdmiModeController {
           [ ! -e "stop-$token" ] && now && [ "$sec" -lt "$end" ] && sleep 0.1 || exit 7
         done
         link=/sys/class/drm/card0-DP-1
-        [ "$(cat "$link/status")" = connected ] || exit 8
-        digest=$(timeout 2 sha256sum "$link/edid") && [ "${digest%% *}" = "$edid" ] || exit 8
+        same_sink() { digest=$(timeout 2 sha256sum "$link/edid") && [ "${digest%% *}" = "$edid" ]; }
+        [ "$(cat "$link/status")" = connected ] && same_sink || exit 8
         property && [ "$prop" = "$prev" ] && [ ! -e "stop-$token" ] || exit 8
         game=$(timeout 2 pidof dev.nxnative.android.peanuts:game 2>&1); rc=$?
         [ "$rc" -eq 1 ] && [ -z "$game" ] || exit 8
         now || exit 8; end=$((sec+60))
+        [ "$(cat "$link/status")" = connected ] && same_sink || exit 8
         phase writing && timeout 3 setprop "$key" "$target" && property && [ "$prop" = T ] && phase armed || exit 8
-        while [ ! -e "stop-$token" ] && now && [ "$sec" -lt "$end" ]; do sleep 1 || exit 9; done
+        while [ ! -e "stop-$token" ] && now && [ "$sec" -lt "$end" ]; do
+          status=$(cat "$link/status") || exit 9
+          case "$status" in disconnected) ;; connected) same_sink || exit 9;; *) exit 9;; esac
+          sleep 1 || exit 9
+        done
         exit 0
         """;
     private static String owner() throws Exception {

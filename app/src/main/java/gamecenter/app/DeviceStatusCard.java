@@ -141,14 +141,14 @@ final class DeviceStatusCard extends LinearLayout {
         if(!reason.isEmpty()){
             overview.setContentDescription(state+"。"+reason);
         }else overview.setContentDescription(null);
-        set(advanced,"GPU 当前频率："+mhz(current)+"\nGPU 驱动频率上限："+mhz(cap));
+        set(advanced,"整机 GPU 当前频率："+mhz(current)+"\nGPU 驱动频率上限："+mhz(cap));
         String help=waiting?"如出现 Magisk 窗口，请确认是否允许；不会启动电视模式。":allowed?
-            "仅在页面前台约每 2 秒读取。— 表示暂无读数。":
+            "仅在小屏可见且亮起时读取：首页约 5 秒，详情约 2 秒。GPU 是整机总负载。— 表示暂无读数。":
             "详细负载独立授权，不启动电视模式。";
         set(source,reason.isEmpty()?help:reason+"\n"+help);
-        set(permission,waiting?"取消":allowed?"停用":access==MonitorAccess.RETRY?"重新连接":
+        set(permission,waiting?"取消":allowed&&!reason.isEmpty()?"重新连接":allowed?"停用":access==MonitorAccess.RETRY?"重新连接":
             access==MonitorAccess.OFF?"启用监测":"连接监测");
-        permission.setContentDescription(waiting?"取消监测连接":allowed?"停用详细监测":
+        permission.setContentDescription(waiting?"取消监测连接":allowed&&!reason.isEmpty()?"重新连接监测":allowed?"停用详细监测":
             access==MonitorAccess.RETRY?"重新连接监测":"启用详细监测");
     }
     void temperatures(Bundle b,boolean awaiting){
