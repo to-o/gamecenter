@@ -142,7 +142,7 @@ public final class CoreService implements AutoCloseable {
         Snapshot s;
         try{s=platform.observe();}catch(Exception e){throw new IllegalStateException("HDMI unavailable",e);}
         if(!s.available()||!hdmi.identity.equals(s.hdmi().sessionKey())
-                || !(confirmedReplug?physicalModeEligible(s):manualModeEligible(s)))
+                || !(confirmedReplug?vendorReplugEligible(s):manualModeEligible(s)))
             throw new IllegalStateException("HDMI or foreground changed");
         if(confirmedReplug){
             ModeStatus before=reportMode(s);
@@ -300,7 +300,7 @@ public final class CoreService implements AutoCloseable {
         if(replugDeadline!=null){
             try{
                 int sink=platform.replugSink(s);
-                if(sink<0 || (sink>0 && (s.hdmi().physical1080p60() || !physicalModeEligible(s))))
+                if(sink<0 || (sink>0 && (s.hdmi().physical1080p60() || !vendorReplugEligible(s))))
                     finishReplug(sink>0 && s.hdmi().physical1080p60()?ModeStatus.ALREADY_PREFERRED:null);
             }catch(Exception e){finishReplug(null);}
         }

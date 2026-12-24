@@ -1,7 +1,7 @@
 name: GameCenter signed release
 on:
   push:
-    branches: ["develop/core-foundation"]
+    branches: ["develop/core-foundation", "candidate/hdmi-dci4k-v0.5.21"]
     paths: ["release/candidate-request.json"]
   workflow_dispatch:
 permissions:

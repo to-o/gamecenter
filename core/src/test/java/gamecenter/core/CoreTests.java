@@ -247,12 +247,20 @@ public final class CoreTests {
                 "handoff success neither verifies nor cancels independent physical confirmation");
         }
         for(Display d:new Display[]{new Display(6,"physical:test",2560,1440,60,60),
-                new Display(6,"physical:test",1920,1080,120,60),new Display(6,"physical:test",4096,2160,60,60)}){
+                new Display(6,"physical:test",1920,1080,120,60),new Display(6,"physical:test",4000,2160,60,60)}){
             Fake keep=new Fake(snap(d,Frontend.LIBRARY));
             try(CoreService c=new CoreService(keep,20)){
                 check(cmd(c,START).mode()==CoreService.ModeStatus.NON_4K && keep.calls.get()==0,
                     "library never changes non-target "+d.physicalWidth()+"x"+d.physicalHeight()+"@"+d.physicalHz());
             }
+        }
+        Fake dci=new Fake(snap(new Display(6,"physical:test",4096,2160,30,60),Frontend.LIBRARY));
+        try(CoreService c=new CoreService(dci,20)){
+            long gen=cmd(c,START).generation();
+            awaitMode(c,CoreService.ModeStatus.NOT_APPLIED);
+            check(dci.calls.get()==1,"DCI 4096x2160 receives exactly one standard automatic request");
+            try{c.submit(CONFIRM_REPLUG,gen).get();throw new AssertionError("DCI vendor selector accepted");}
+            catch(ExecutionException expected){check(dci.calls.get()==1,"DCI vendor replug remains blocked");}
         }
         Fake noTarget=new Fake(snap(new Display(6,"physical:test",3840,2160,30,0),Frontend.LIBRARY));
         try(CoreService c=new CoreService(noTarget,20)){
@@ -486,7 +494,16 @@ public final class CoreTests {
         for(float hz:new float[]{60,100,120})
             check(!physicalModeEligible(snap(new Display(6,"local:4",2560,1440,hz,59.94f),Frontend.EMPTY)),"2K remains untouched at "+hz);
         check(!physicalModeEligible(snap(new Display(6,"local:5",1920,1080,120,60),Frontend.EMPTY)),"1080p120 remains untouched");
-        check(!physicalModeEligible(snap(new Display(6,"local:4",4096,2160,60,60),Frontend.EMPTY)),"not exact 3840x2160 UHD");
+        for(float hz:new float[]{30,60}){
+            Display dci=new Display(6,"local:4",4096,2160,hz,60);
+            check(physicalModeEligible(snap(dci,Frontend.EMPTY)),"DCI 4K auto eligible "+hz);
+            check(manualModeEligible(snap(dci,Frontend.LIBRARY)),"DCI 4K manual eligible "+hz);
+            check(!vendorReplugEligible(snap(dci,Frontend.LIBRARY)),"DCI vendor lease disallowed "+hz);
+            check(!physicalModeEligible(snap(dci,Frontend.GAME)),"DCI game protection "+hz);
+        }
+        check(!physicalModeEligible(snap(new Display(6,"local:4",4096,2160,30,0),Frontend.EMPTY)),"DCI with no 1080p60 blocked");
+        check(!physicalModeEligible(snap(new Display(6,"local:4",4000,2160,30,60),Frontend.EMPTY)),"other 2160 width untouched");
+        check(vendorReplugEligible(snap(UHD,Frontend.LIBRARY)),"original UHD vendor gate retained");
         check(!physicalModeEligible(snap(new Display(6,"local:4",3840,2160,60,30),Frontend.EMPTY)),"1080p30 does not qualify");
         check(physicalModeEligible(snap(new Display(6,"local:4",3840,2160,60,59.94f),Frontend.EMPTY)),"UHD supports 1080p59.94");
         check(!physicalModeEligible(snap(new Display(6,"local:4",3440,1440,60,60),Frontend.EMPTY)),"ultrawide not targeted");
