@@ -1,1 +1,1 @@
-{"version":"0.5.21-hdmi-dci4k","reason":"User-approved standard 4096x2160 to 1080p60 recognition; keep exact vendor gate and existing signature."}
+{"version":"0.5.22-hdmi-hisense","reason":"Add HEC47 exact EDID + 4096x2160 manual bounded replug profile after independently verified 1080p60 timing; preserve original profile and signature."}

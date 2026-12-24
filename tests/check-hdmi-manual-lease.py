@@ -17,7 +17,7 @@ shell = "/system/bin/sh" if android else "/bin/sh"
 tmp = "/data/local/tmp" if android else "/tmp"
 worker = worker.replace("PATH=/system/bin;", 'PATH="$1/bin":'+base+';')
 worker = worker.replace("/product/bin/resetprop", '"$dir/bin/resetprop"').replace("/system/bin/setprop", '"$dir/bin/setprop"')
-worker = worker.replace("/sys/class/drm/card0-DP-1", '"$dir/link"').replace("/proc/sys/kernel/random/boot_id", '"$dir/bootid"')
+worker = worker.replace("drm=/sys/class/drm", 'drm="$dir/drm"').replace("/proc/sys/kernel/random/boot_id", '"$dir/bootid"')
 worker = worker.replace("sec+60", "sec+4").replace("sec+16", "sec+4")
 if not android:
     worker = worker.replace("toybox flock", "flock")
@@ -31,7 +31,8 @@ trap 'rm -rf "$base"' EXIT
 key=vendor.display.hdmi_cfg_idx
 target=1920:1080:60:5
 bootid=11111111-1111-1111-1111-111111111111
-mkdir "$base/bin" "$base/link"
+mkdir "$base/bin" "$base/drm" "$base/drm/card0-DP-1"
+ln -s "$base/drm/card0-DP-1" "$base/link"
 printf '%s\n' connected > "$base/link/status"
 printf '%s\n' mocked-hisense > "$base/link/edid"
 digest=$(sha256sum "$base/link/edid"); digest=${digest%% *}
@@ -79,6 +80,21 @@ arm "$a"; finished; [ ! -e prop ]; [ "$(wc -l < trace)" -eq 2 ]; echo 'PASS deta
 : > prop; arm "$b"; : > "stop-$b"; finished; [ -f prop ]; [ ! -s prop ]; rm prop; echo 'PASS early finish, empty restored distinctly'
 arm "$a"; printf '%s\n' disconnected > link/status; printf '%s\n' wrong-edid > link/edid; printf '%s\n' connected > link/status
 n=0; while [ -e owner ]; do n=$((n+1)); [ "$n" -le 22 ] || { echo "did not revoke before normal expiry"; exit 1; }; sleep 0.1; done; [ ! -e prop ]; printf '%s\n' mocked-hisense > link/edid; echo 'PASS live lease revoked on different EDID'
+# The two approved profiles must still be different sinks to the production worker.
+old_digest=$digest
+printf '%s\n' mocked-hec47-dci > link/edid
+new_digest=$(sha256sum link/edid); new_digest=${new_digest%% *}
+digest=$new_digest; arm "$b"; printf '%s\n' disconnected > link/status; printf '%s\n' mocked-hisense > link/edid; printf '%s\n' connected > link/status
+n=0; while [ -e owner ]; do n=$((n+1)); [ "$n" -le 22 ] || { echo "DCI lease accepted old sink"; exit 1; }; sleep 0.1; done
+[ ! -e prop ]; echo 'PASS DCI lease cancelled on original UHD sink'
+digest=$old_digest; arm "$a"; printf '%s\n' disconnected > link/status; printf '%s\n' mocked-hec47-dci > link/edid; printf '%s\n' connected > link/status
+n=0; while [ -e owner ]; do n=$((n+1)); [ "$n" -le 22 ] || { echo "UHD lease accepted new sink"; exit 1; }; sleep 0.1; done
+[ ! -e prop ]; printf '%s\n' mocked-hisense > link/edid; echo 'PASS UHD lease cancelled on new DCI sink'
+mkdir drm/card1-HDMI-A-1; printf '%s\n' disconnected > drm/card1-HDMI-A-1/status
+arm "$a"; printf '%s\n' connected > drm/card1-HDMI-A-1/status
+n=0; while [ -e owner ]; do n=$((n+1)); [ "$n" -le 22 ] || { echo "other connector failed to revoke"; exit 1; }; sleep 0.1; done
+[ ! -e prop ]; echo 'PASS second connected physical connector cancels lease'
+rm -r drm/card1-HDMI-A-1
 arm "$a"; rm prop; finished; [ "$(tail -n 1 trace)" = "set:$target" ]; echo 'PASS firmware consumption, no redundant write'
 arm "$a"; printf '%s' external > prop; : > "stop-$a"; finished; [ "$(cat prop)" = external ]; echo 'PASS external replacement not overwritten'
 : > trace; launch "$b"; sleep 0.4; [ ! -e owner ]; [ ! -s trace ]; [ "$(cat prop)" = external ]; rm prop; echo 'PASS external original rejected'

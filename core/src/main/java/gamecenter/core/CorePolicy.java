@@ -45,9 +45,10 @@ public final class CorePolicy {
             && (s.hdmi().physicalUhd4k()||isQhd(s.hdmi().physicalWidth(),s.hdmi().physicalHeight()))
             && near60(s.hdmi().preferred1080Hz());
     }
-    /** Vendor selector is certified only for the original exact UHD mode. */
+    /** Preliminary mode gate; the platform must match the exact EDID/size pair before arming. */
     public static boolean vendorReplugEligible(Snapshot s) {
-        return s!=null && physicalModeEligible(s) && s.hdmi().physicalWidth()==3840;
+        return s!=null && physicalModeEligible(s)
+            && HdmiVendorProfile.forSourceMode(s.hdmi().physicalWidth(),s.hdmi().physicalHeight())!=null;
     }
     public static boolean physicalModeEligible(Snapshot s) {
         return s.available() && s.safeModeTask() && (s.frontend() == Frontend.EMPTY || s.frontend() == Frontend.LIBRARY)

@@ -191,7 +191,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         var result=new CorePolicy.Snapshot(systemReady,unlocked,dependency,known,hdmi,front,focus,safeModeTask);
         String compatible=null;
         if(CorePolicy.vendorReplugEligible(result)){
-            try{if(hdmiMode.compatibleHisense())compatible=hdmi.sessionKey();}catch(Exception ignored){}
+            try{if(hdmiMode.compatibleHisense(hdmi))compatible=hdmi.sessionKey();}catch(Exception ignored){}
         }
         compatibleSession=compatible;
         return result;
@@ -207,7 +207,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     @Override public boolean prepareManualReplug(CorePolicy.Snapshot s) throws Exception {
         if(!CorePolicy.vendorReplugEligible(s))return false;
         var target=new SystemObservation.Hdmi(s.hdmi().id(),s.hdmi().uniqueId());
-        try{return hdmiMode.armSameTv(()->{
+        try{return hdmiMode.armSameTv(s.hdmi(),()->{
             if(!manualPermitted()||!ExternalDisplayActions.unchangedMode(displays,s))
                 throw new CoreService.ModeBlocked();
             ExternalDisplayActions.requireSafe(target,s.frontend());
@@ -216,7 +216,7 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
     @Override public int replugSink(CorePolicy.Snapshot s) throws Exception {
         if(!s.displayKnown()||!s.systemReady()||!s.unlocked()||!s.dependencyReady())return -1;
         if(s.hdmi()==null)return 0;
-        return hdmiMode.compatibleHisense()?1:-1;
+        return hdmiMode.compatibleArmedSink(s.hdmi())?1:-1;
     }
     @Override public boolean finishManualReplug() throws Exception {return hdmiMode.finishManual();}
     @Override public CoreService.ModeReceipt requestPhysicalMode(CorePolicy.Snapshot expected) throws Exception {

@@ -61,7 +61,8 @@ check("libraryReceipt(result)" in main and "是否铺满以电视画面为准" i
 check("CANCELLED_BEFORE_START" in sources and "RUNNING_UNCONFIRMED" in sources and "cancelBeforeStart()" in core, "explicit task timeout states")
 check("wm_set_resumed_activity:I" in sources and "onForegroundChanged()" in core, "single event source foreground hints")
 check("DisplayResourceJournal" in sources and "readValue" in sources and "requireSafe" in sources, "display writes journaled with fresh guard")
-check("DrmInventory.connected()" in sources and "VALIDATED_EDID" in sources, "reserved vendor profile requires verified EDID")
+check("DrmInventory.connected()" in sources and "profile.matchesEdid(drm.edidSha256())" in sources
+      and "HdmiVendorProfile.forSourceMode(" in sources, "reserved vendor profile requires exact source-mode/EDID pair")
 check("hdmiMode.prepare(" not in sources and "prepareDisplay(" not in sources+core,
       "automatic HDMI never invokes a global vendor write")
 monitor = (app / "java/gamecenter/app/DeviceMonitor.java").read_text()
@@ -137,6 +138,11 @@ check('case "CONFIRM_REPLUG" -> query(CoreService.Command.CONFIRM_REPLUG,true,ex
 check('hdmiMode.armSameTv(' in platform and platform.count('hdmiMode.armSameTv(')==1
       and platform.index('prepareManualReplug(')<platform.index('hdmiMode.armSameTv(')<platform.index('int replugSink(')
       and 'ExternalDisplayActions.requireSafe(target,s.frontend());' in platform, "vendor preparation is isolated from automatic/in-game writes")
+hdmi=(app / "java/gamecenter/app/HdmiModeController.java").read_text()
+check("compatibleArmedSink(s.hdmi())" in platform and "new ActiveLease(profile,bid,token)" in hdmi
+      and 'worker(bid,token,profile,"arm")' in hdmi and "profile.edidSha256()" in hdmi
+      and "lease.profile().acceptsReplugMode(actual)" in hdmi and "compatible(lease.profile())" in hdmi,
+      "exact armed profile, boot and token remain bound through same-sink replug")
 check("手柄焦点" not in main+dashboard and "系统输入焦点" in main,"window focus is not represented as a physical gamepad binding")
 check('data.getString("foregroundObserver"' in dashboard and 'case "UNAVAILABLE"' in dashboard and 'case "RECONNECTING"' in dashboard,"surface stale or reconnecting foreground observer without writing")
 check(gate.index("!explicit&&access==MonitorAccess.OFF")<gate.index("prefs.contains(PENDING_BIND)"),"explicit monitoring opt-out takes precedence over incomplete bind")

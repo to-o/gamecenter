@@ -102,6 +102,17 @@ public final class CoreTests {
             f.snapshot=snap(new Display(9,"physical:test",1920,1080,60,60),Frontend.LIBRARY);
             check(observed(c).observation().hdmi().physical1080p60()&&f.finished==2,"verified same-TV replug releases immediately, new display id");
         }
+        ManualFake dciAllowed=new ManualFake();
+        dciAllowed.snapshot=snap(new Display(6,"physical:dci",4096,2160,30,60),Frontend.LIBRARY);
+        try(CoreService c=new CoreService(dciAllowed,12,500)){
+            long gen=cmd(c,START).generation();
+            awaitMode(c,CoreService.ModeStatus.NOT_APPLIED);
+            check(dciAllowed.armed==0,"approved DCI still never automatically arms vendor selector");
+            check(c.submit(CONFIRM_REPLUG,gen).get().mode()==CoreService.ModeStatus.REPLUG_ARMED
+                && dciAllowed.armed==1,"explicit confirmed DCI replug may arm after exact platform approval");
+            dciAllowed.sink=-1;dciAllowed.snapshot=snap(UHD,Frontend.LIBRARY);observed(c);
+            check(dciAllowed.finished==1,"different sink cancels DCI lease immediately");
+        }
         ManualFake qhd=new ManualFake(); qhd.snapshot=snap(new Display(6,"physical:qhd",2560,1440,60,60),Frontend.LIBRARY);
         try(CoreService c=new CoreService(qhd,12,250)){
             long gen=cmd(c,START).generation();
@@ -259,8 +270,8 @@ public final class CoreTests {
             long gen=cmd(c,START).generation();
             awaitMode(c,CoreService.ModeStatus.NOT_APPLIED);
             check(dci.calls.get()==1,"DCI 4096x2160 receives exactly one standard automatic request");
-            try{c.submit(CONFIRM_REPLUG,gen).get();throw new AssertionError("DCI vendor selector accepted");}
-            catch(ExecutionException expected){check(dci.calls.get()==1,"DCI vendor replug remains blocked");}
+            check(c.submit(CONFIRM_REPLUG,gen).get().mode()==CoreService.ModeStatus.REPLUG_BLOCKED
+                && dci.calls.get()==1,"DCI without an approved exact sink profile is blocked");
         }
         Fake noTarget=new Fake(snap(new Display(6,"physical:test",3840,2160,30,0),Frontend.LIBRARY));
         try(CoreService c=new CoreService(noTarget,20)){
@@ -498,12 +509,30 @@ public final class CoreTests {
             Display dci=new Display(6,"local:4",4096,2160,hz,60);
             check(physicalModeEligible(snap(dci,Frontend.EMPTY)),"DCI 4K auto eligible "+hz);
             check(manualModeEligible(snap(dci,Frontend.LIBRARY)),"DCI 4K manual eligible "+hz);
-            check(!vendorReplugEligible(snap(dci,Frontend.LIBRARY)),"DCI vendor lease disallowed "+hz);
+            check(vendorReplugEligible(snap(dci,Frontend.LIBRARY)),"DCI preliminary vendor mode gate; exact profile required "+hz);
             check(!physicalModeEligible(snap(dci,Frontend.GAME)),"DCI game protection "+hz);
         }
         check(!physicalModeEligible(snap(new Display(6,"local:4",4096,2160,30,0),Frontend.EMPTY)),"DCI with no 1080p60 blocked");
         check(!physicalModeEligible(snap(new Display(6,"local:4",4000,2160,30,60),Frontend.EMPTY)),"other 2160 width untouched");
         check(vendorReplugEligible(snap(UHD,Frontend.LIBRARY)),"original UHD vendor gate retained");
+        var original=HdmiVendorProfile.forSourceMode(3840,2160);
+        var hec47=HdmiVendorProfile.forSourceMode(4096,2160);
+        String oldEdid="a2a2d008afe74e08e18caa085ceaf4522af88369aad763a3c2b28665395ac968";
+        String newEdid="a3dbdef55f0db61bb616ce00a2f02cf545c321bfe796aca7b96aaf565033f9e9";
+        check(original==HdmiVendorProfile.HISENSE_UHD && original.matchesEdid(oldEdid)
+            && !original.matchesEdid(newEdid),"original exact UHD pair cannot accept new EDID");
+        check(hec47==HdmiVendorProfile.HISENSE_HEC47_DCI && hec47.matchesEdid(newEdid)
+            && !hec47.matchesEdid(oldEdid),"new exact DCI pair cannot accept old EDID");
+        check(!hec47.matchesEdid(null) && !hec47.matchesEdid(newEdid+"0"),"unknown/malformed EDID fails closed");
+        check(HdmiVendorProfile.forSourceMode(2560,1440)==null && HdmiVendorProfile.forSourceMode(4096,2161)==null
+            && HdmiVendorProfile.forSourceMode(4000,2160)==null,"no generalized vendor profile");
+        Display dciSource=new Display(6,"physical:dci",4096,2160,30,60);
+        check(hec47.acceptsReplugMode(dciSource) && hec47.acceptsReplugMode(HD)
+            && !hec47.acceptsReplugMode(UHD),"DCI lease accepts only own source and verified target");
+        check(original.acceptsReplugMode(UHD) && original.acceptsReplugMode(HD)
+            && !original.acceptsReplugMode(dciSource),"UHD lease accepts only own source and verified target");
+        check(!vendorReplugEligible(snap(dciSource,Frontend.GAME))
+            && !vendorReplugEligible(snap(dciSource,Frontend.UNKNOWN)),"DCI vendor path remains game and unknown protected");
         check(!physicalModeEligible(snap(new Display(6,"local:4",3840,2160,60,30),Frontend.EMPTY)),"1080p30 does not qualify");
         check(physicalModeEligible(snap(new Display(6,"local:4",3840,2160,60,59.94f),Frontend.EMPTY)),"UHD supports 1080p59.94");
         check(!physicalModeEligible(snap(new Display(6,"local:4",3440,1440,60,60),Frontend.EMPTY)),"ultrawide not targeted");

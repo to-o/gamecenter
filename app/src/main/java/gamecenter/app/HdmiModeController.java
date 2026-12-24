@@ -4,6 +4,8 @@ import android.os.Build;
 import android.os.Process;
 import android.util.AtomicFile;
 import org.json.JSONObject;
+import gamecenter.core.CorePolicy;
+import gamecenter.core.HdmiVendorProfile;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
@@ -18,9 +20,10 @@ final class HdmiModeController {
     // Reserved for an explicit same-display replug flow; never used for automatic policy.
     // The timing flags were independently verified using DRM, not a mode index.
 
-    private static final String VALIDATED_EDID_HISENSE="a2a2d008afe74e08e18caa085ceaf4522af88369aad763a3c2b28665395ac968";
     private final AtomicFile journal=new AtomicFile(new File("/data/adb/gamecenter-hdmi-mode.json"));
     private record Saved(String boot, String previous) {}
+    private record ActiveLease(HdmiVendorProfile profile, String boot, String token) {}
+    private ActiveLease activeLease;
 
     private static boolean supported(){
         return Process.myUid()==0 && "SM-F7310".equals(Build.MODEL)
@@ -73,11 +76,25 @@ final class HdmiModeController {
     private static final String OWNER=UUID+" "+UUID+" [AE] (ready|writing|armed)";
     private static final File OWNER_FILE=new File(DIR,"owner");
 
-    boolean compatibleHisense() throws Exception {
-        if(!supported())return false;
+    private static HdmiVendorProfile profile(CorePolicy.Display source){
+        return source==null?null:HdmiVendorProfile.forSourceMode(source.physicalWidth(),source.physicalHeight());
+    }
+    private boolean compatible(HdmiVendorProfile profile) throws Exception {
+        if(profile==null || !supported())return false;
         var drm=DrmInventory.connected();
         return drm!=null && "card0-DP-1".equals(drm.name())
-            && VALIDATED_EDID_HISENSE.equals(drm.edidSha256()) && drm.resolutions().contains("1920x1080");
+            && profile.matchesEdid(drm.edidSha256()) && drm.resolutions().contains("1920x1080");
+    }
+    boolean compatibleHisense(CorePolicy.Display source) throws Exception {
+        return compatible(profile(source));
+    }
+    synchronized boolean compatibleArmedSink(CorePolicy.Display actual) throws Exception {
+        ActiveLease lease=activeLease;
+        if(lease==null || !lease.profile().acceptsReplugMode(actual))return false;
+        String current=owner();
+        String prefix=lease.boot()+" "+lease.token()+" ";
+        return current!=null && (current.equals(prefix+"A armed")||current.equals(prefix+"E armed"))
+            && compatible(lease.profile());
     }
 
     /*
@@ -142,16 +159,31 @@ final class HdmiModeController {
         while [ ! -f "go-$token" ]; do
           [ ! -e "stop-$token" ] && now && [ "$sec" -lt "$end" ] && sleep 0.1 || exit 7
         done
-        link=/sys/class/drm/card0-DP-1
-        same_sink() { digest=$(timeout 2 sha256sum "$link/edid") && [ "${digest%% *}" = "$edid" ]; }
-        [ "$(cat "$link/status")" = connected ] && same_sink || exit 8
+        drm=/sys/class/drm
+        link="$drm/card0-DP-1"
+        no_other_sink() {
+          for connector in "$drm"/card[0-9]*-DP-[0-9]* "$drm"/card[0-9]*-HDMI-A-[0-9]*; do
+            [ -d "$connector" ] || continue
+            [ "$connector" = "$link" ] && continue
+            [ "$(timeout 2 cat "$connector/status")" = disconnected ] || return 1
+          done
+        }
+        same_sink() {
+          [ "$(timeout 2 cat "$link/status")" = connected ] && no_other_sink &&
+            digest=$(timeout 2 sha256sum "$link/edid") && [ "${digest%% *}" = "$edid" ]
+        }
+        idle_game() {
+          game=$(timeout 2 pidof dev.nxnative.android.peanuts:game 2>&1); rc=$?
+          [ "$rc" -eq 1 ] && [ -z "$game" ]
+        }
+        same_sink || exit 8
         property && [ "$prop" = "$prev" ] && [ ! -e "stop-$token" ] || exit 8
-        game=$(timeout 2 pidof dev.nxnative.android.peanuts:game 2>&1); rc=$?
-        [ "$rc" -eq 1 ] && [ -z "$game" ] || exit 8
+        idle_game || exit 8
         now || exit 8; end=$((sec+60))
-        [ "$(cat "$link/status")" = connected ] && same_sink || exit 8
-        phase writing && timeout 3 setprop "$key" "$target" && property && [ "$prop" = T ] && phase armed || exit 8
+        phase writing && same_sink && [ ! -e "stop-$token" ] && timeout 3 setprop "$key" "$target" &&
+            property && [ "$prop" = T ] && same_sink && [ ! -e "stop-$token" ] && idle_game && phase armed || exit 8
         while [ ! -e "stop-$token" ] && now && [ "$sec" -lt "$end" ]; do
+          no_other_sink && idle_game || exit 9
           status=$(cat "$link/status") || exit 9
           case "$status" in disconnected) ;; connected) same_sink || exit 9;; *) exit 9;; esac
           sleep 1 || exit 9
@@ -175,9 +207,9 @@ final class HdmiModeController {
         }while(android.os.SystemClock.elapsedRealtime()<until);
         return false;
     }
-    private static String[] worker(String bid,String token,String op){
+    private static String[] worker(String bid,String token,HdmiVendorProfile profile,String op){
         return new String[]{"/system/bin/sh","-c",WORKER,"gamecenter-hdmi-lease",
-            DIR.getPath(),token,bid,KEY,TARGET,VALIDATED_EDID_HISENSE,op};
+            DIR.getPath(),token,bid,KEY,TARGET,profile.edidSha256(),op};
     }
     private static boolean cancel(String bid,String token) throws Exception {
         File stop=new File(DIR,"stop-"+token);
@@ -185,15 +217,17 @@ final class HdmiModeController {
         try{
             // If the worker died, flock is released; a token-checked recovery can take its place.
             for(int i=0;i<2;i++){
-                try{command(worker(bid,token,"recover"));}catch(IOException busy){/* worker may own lock */}
+                // Recovery uses the shared exact target only; worker's recover path never reads EDID.
+                try{command(worker(bid,token,HdmiVendorProfile.HISENSE_UHD,"recover"));}catch(IOException busy){/* worker may own lock */}
                 if(waitFor(bid,token,null,1600))return true;
             }
             return false;
         } finally {if(!Objects.toString(owner(),"").startsWith(bid+" "+token+" ")){stop.delete();new File(DIR,"go-"+token).delete();}}
     }
     static final class CleanupUnverified extends IOException {}
-    synchronized boolean armSameTv(DisplayResourceJournal.Guard idle4k) throws Exception {
-        if(!compatibleHisense() || load()!=null)return false;
+    synchronized boolean armSameTv(CorePolicy.Display source,DisplayResourceJournal.Guard idle4k) throws Exception {
+        HdmiVendorProfile profile=profile(source);
+        if(!compatible(profile) || load()!=null)return false;
         if(!DIR.isDirectory() && !DIR.mkdir())return false;
         android.system.Os.chmod(DIR.getPath(),0700);
         if(owner()!=null)return false;
@@ -201,7 +235,7 @@ final class HdmiModeController {
         String bid=boot(), token=java.util.UUID.randomUUID().toString();
         // Launcher must EXIT first. A session leader with detached I/O then owns the deadline,
         // independent of the root service process, the UI, USB, ADB and the cable.
-        String[] args=worker(bid,token,"arm");
+        String[] args=worker(bid,token,profile,"arm");
         String[] launch=new String[args.length+4];
         launch[0]="/system/bin/sh"; launch[1]="-c";
         launch[2]="/system/bin/setsid \"$@\" </dev/null >/dev/null 2>&1 &"; launch[3]="launch";
@@ -211,17 +245,20 @@ final class HdmiModeController {
         boolean armed=false;
         try{
             idle4k.check();
-            if(!compatibleHisense())return false;
+            if(!compatible(profile))return false;
             if(!new File(DIR,"go-"+token).createNewFile())return false;
             armed=waitFor(bid,token,"armed",3200);
+            if(armed)activeLease=new ActiveLease(profile,bid,token);
             return armed;
         }finally{if(!armed&&!cancel(bid,token))throw new CleanupUnverified();}
     }
     synchronized boolean finishManual() throws Exception {
         if(Process.myUid()!=0)return false;
-        String s=owner();if(s==null)return true;
+        String s=owner();if(s==null){activeLease=null;return true;}
         String[] f=s.split(" ");
-        return cancel(f[0],f[1]);
+        boolean done=cancel(f[0],f[1]);
+        if(done)activeLease=null;
+        return done;
     }
     synchronized boolean restore() throws Exception {
         if(!finishManual())return false;
