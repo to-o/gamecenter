@@ -157,6 +157,11 @@ check("super.onStart();started=true;monitor.resume()" in main and "started=false
 busy=monitor.split('b.getBoolean("busy",false)',1)[1].split("long at=",1)[0]
 check("++busyCount>=4" in busy and "handler.postDelayed(next" in busy and "saveAccess" not in busy,"bounded BUSY retry returns without changing grant")
 # The reader uses only JDK APIs; run its production event loop without a phone.
+journal=(app/"java/gamecenter/app/DisplayResourceJournal.java").read_text()
+platform=(app/"java/gamecenter/app/DiagnosticPlatform.java").read_text()
+check("DisplayCleanup.finish(entries.values(),Entry::unique" in journal and "CheckedRestore.finish" in journal and "entries.equals(load())" in journal,"scoped physical cleanup retains write and persistence checks")
+check(platform.index("if(!hdmiMode.restore())return false")<platform.index("displayResources.restore()") and "if(retained<0)return false" in platform,"global cleanup and uncertain display remain blocking")
+check('if(confirmed)' in main and main.index("if(confirmed)")<main.index("requestTermination(service.asBinder(),restartAfter)") and "重试恢复并重启核心" in main,"recovery restart still waits for STOP confirmation")
 import subprocess, tempfile
 with tempfile.TemporaryDirectory() as d:
     subprocess.run(["javac","--release","17","-encoding","UTF-8","-d",d,str(app/"java/gamecenter/app/ForegroundObserver.java"),

@@ -286,12 +286,13 @@ final class ControlCenterView extends LinearLayout {
     private void render() {
         boolean mismatch=connected&&data!=null&&data.getBoolean("versionMismatch");
         boolean valid=connected&&data!=null&&!mismatch;
+        boolean cleanup=valid&&data.getBoolean("cleanupRequired",false);
         String state=valid?data.getString("state",""):"";
         boolean known=valid&&data.getBoolean("hdmiKnown");
         String actual=known?data.getString("physicalHdmi",""):"";
         boolean physical=!actual.isBlank();
         String front=physical?data.getString("frontend","UNKNOWN"):"";
-        String phase=pending?"处理中":mismatch?"需重启服务":switch(state){
+        String phase=pending?"处理中":mismatch?"需重启服务":cleanup?"上次停止未完成":switch(state){
             case "WAIT_SYSTEM" -> "等待系统";
             case "WAIT_UNLOCK" -> "等待解锁";
             case "IDLE" -> "等候电视";
@@ -311,7 +312,7 @@ final class ControlCenterView extends LinearLayout {
         set(service,"●  "+phase);
         service.setContentDescription(phase);
         updateTvHeading();
-        String physicalLabel=physical?modeLabel(actual):known?"未连接电视":"输出待检测";
+        String physicalLabel=physical?modeLabel(actual):known?"未连接电视":cleanup?"等待恢复确认":"输出待检测";
         set(signal,physicalLabel);
         signal.setContentDescription("HDMI 实际物理输出："+physicalLabel);
         signal.setTextColor(physical&&data.getBoolean("physical1080p60")?GOOD:TEXT);
@@ -329,6 +330,7 @@ final class ControlCenterView extends LinearLayout {
             case "OTHER" -> "电视已有应用，请退出后在手机外屏操作。";
             case "UNKNOWN" -> "前台未确认，暂不启动花生。";
             default -> mismatch?"先在诊断与恢复中重启服务。":
+                cleanup?"点「停止并恢复输出」，或在诊断页重试恢复并重启核心。":
                 known?"接上 HDMI 后将自动检测。":
                 pending?"等待系统回读实际输出。":
                 connected?"可从诊断与恢复手动刷新。":"未连接核心，不能判断是否仍在运行。手动连接时若核心已退出，将启动。";
@@ -338,8 +340,9 @@ final class ControlCenterView extends LinearLayout {
         String detail=switch(reason){
             case "library launch blocked or not confirmed", "library not observed on TV" ->
                 "未确认花生已投到电视，请刷新后重试。";
-            case "display cleanup incomplete; reconnect TV or exit game and retry stop" ->
-                "恢复未完成：接回原电视、退出游戏，再点停止。";
+            case "previous stop needs cleanup", "retry stop to finish prior cleanup",
+                 "display cleanup incomplete; reconnect TV or exit game and retry stop" ->
+                "请重试停止。离线屏幕的设置会保留，接回后可单独恢复。";
             case "HDMI discovery uncertain", "observation failed" -> "请检查 HDMI 连接后刷新。";
             default -> "";
         };
@@ -371,6 +374,7 @@ final class ControlCenterView extends LinearLayout {
         String contentStatus=logical.isBlank()?"窗口可用尺寸：未确认":"窗口可用尺寸："+modeLabel(logical);
         if(physical)contentStatus+="\n窗口尺寸不能用来确认游戏是否全屏。";
         if(saved>=0)contentStatus+="\n显示恢复记录："+saved;
+        if(saved>0)contentStatus+="（可能含离线屏幕，接回后点停止恢复）";
         set(window,"电视核心："+phase+"\nHDMI 实际输出："+physicalLabel+"\n"+contentStatus);
 
         if(start!=null)start.setVisibility(!connected&&!pending?VISIBLE:GONE);

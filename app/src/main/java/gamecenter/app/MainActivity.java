@@ -134,7 +134,7 @@ public final class MainActivity extends Activity {
                 String life=result.getString("lifecycle","");
                 if("CLEANUP_REQUIRED".equals(life)||result.getBoolean("cleanupRequired",false)){
                     if(visible)listen(remote,true);
-                    output.setText("上次恢复尚未完成。接回原电视，退出游戏后点停止并恢复；不会重新启动。");renderButtons();return;
+                    output.setText("上次停止未完成。点「停止并恢复输出」重试，离线屏幕的记录会保留。");renderButtons();return;
                 }
                 if("RUNNING".equals(life)){
                     if(visible)listen(remote,true);
@@ -200,7 +200,8 @@ public final class MainActivity extends Activity {
                 case "REQUESTING","REQUESTED","ALREADY_PREFERRED","REPLUG_ARMED","REPLUG_CLEANUP_FAILED" -> false; default -> true;};
         mode1080.setVisibility(modeReady?View.VISIBLE:View.GONE);
         mode1080.setEnabled(modeReady);
-        restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0 && !needsCleanup());
+        restart.setText(needsCleanup()&&compatible?"重试恢复并重启核心":"重启核心");
+        restart.setEnabled(remote != null && !busy && !restartPending && lastPid>0 && (!needsCleanup()||compatible));
         stop.setEnabled(!busy && !restartPending);
         dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), confirmedStopped);
         if(remote==null){lastSnapshot=null;awaitingLibrary=false;focusReadPending=false;}
@@ -395,7 +396,7 @@ public final class MainActivity extends Activity {
     }
     private void stop() { stopForRestart(false); }
     private void stopForRestart(boolean restartAfter) {
-        if (busy || restartPending || (restartAfter && (remote==null||lastPid<=0||needsCleanup()))) return;
+        if (busy || restartPending || (restartAfter && (remote==null||lastPid<=0||(needsCleanup()&&!compatible)))) return;
         if (!persist(false)) return;
         IRootControl service = remote;
         if (service != null) {
@@ -414,6 +415,7 @@ public final class MainActivity extends Activity {
                     if(destroyed || attempt != generation)return;
                     busy = false;
                     if(confirmed) {
+                        deferredOnStop=result.getInt("deferredResources",0);
                         requestTermination(service.asBinder(),restartAfter);
                     }
                     else {
@@ -424,7 +426,13 @@ public final class MainActivity extends Activity {
                             lastSnapshot=null;
                             dashboard.snapshot(null);
                         }
-                        output.setText("未确认停止或恢复完成。若电视已拔或游戏仍在运行，接回原电视并退出游戏，再点停止。");
+                        String task=result==null?"":result.getString("taskState","");
+                        output.setText(switch(task){
+                            case "RUNNING_UNCONFIRMED" -> "操作仍可能在执行。请刷新状态，确认结果后再重试停止。";
+                            case "CANCELLED_BEFORE_START" -> "停止请求排队超时，未执行。请稍后重试停止。";
+                            default -> "未确认停止。请检查连接、退出当前游戏后重试停止。";
+                        });
+                        if(statusDirty)requestCached();
                         renderButtons();
                     }
                 });
@@ -436,6 +444,7 @@ public final class MainActivity extends Activity {
         if(requested){stopOnly=true;output.setText("连接完成后执行停止；不会启动业务。");renderButtons();}
         else bindCore(true);
     }
+    private int deferredOnStop;
     private void requestTermination(IBinder binder,boolean restartAfter) {
         int oldPid=lastPid;
         restartPending=true;
@@ -451,7 +460,9 @@ public final class MainActivity extends Activity {
             }else{
                 lastPid=-1;lastSnapshot=null;confirmedStopped=true;
                 dashboard.snapshot(null);
-                output.setText("已确认 Root 服务退出，资源清理完成。");
+                output.setText(deferredOnStop>0
+                    ?"服务已退出。保留 "+deferredOnStop+" 条离线屏幕记录，可启动当前屏。接回原屏后点停止恢复。"
+                    :"已确认 Root 服务退出，资源清理完成。");
                 renderButtons();
             }
         });

@@ -63,6 +63,7 @@ final class DisplayResourceJournal {
         if(data.length>16384)throw new IOException("display resource journal too large");
         FileOutputStream stream=file.startWrite();
         try{stream.write(data);file.finishWrite(stream);}catch(Exception e){file.failWrite(stream);throw e;}
+        if(!entries.equals(load()))throw new IOException("display journal write not confirmed");
     }
     int count() throws Exception{return load().size();}
     static String readValue(Kind kind,int id) throws Exception {
@@ -113,17 +114,13 @@ final class DisplayResourceJournal {
         write(kind,target.id(),applied);
         if(!same(kind,applied,readValue(kind,target.id())))throw new IOException("display resource readback not verified");
     }
-    boolean restore() throws Exception {
-        if(Process.myUid()!=0)return false;
+    int restore() throws Exception {
+        if(Process.myUid()!=0)return -1;
         var entries=load();
-        if(entries.isEmpty())return true;
-        // Never assume a disconnected display is the previously recorded device.
-        var current=SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
-        if(!current.known()||current.target()==null)return false;
-        var target=current.target();
-        for(var e:new ArrayList<>(entries.entrySet())){
-            Entry row=e.getValue();
-            if(!row.unique().equals(target.uniqueId()))continue;
+        gamecenter.core.DisplayCleanup.Probe probe=()->
+            SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY));
+        return gamecenter.core.DisplayCleanup.finish(entries.values(),Entry::unique,probe,(row,target)->{
+            var current=new SystemObservation.Displays(true,target);
             if(!gamecenter.core.CheckedRestore.finish(new gamecenter.core.CheckedRestore.Access(){
                 public boolean identity() throws Exception{
                     return current.equals(SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)));
@@ -136,8 +133,9 @@ final class DisplayResourceJournal {
                 }
                 public void write(String value) throws Exception{DisplayResourceJournal.write(row.kind(),target.id(),value);}
             },row.applied(),row.previous()))return false;
-            entries.remove(e.getKey());save(entries);
-        }
-        return entries.isEmpty();
+            entries.remove(key(row.unique(),row.kind()));
+            save(entries);
+            return true;
+        });
     }
 }

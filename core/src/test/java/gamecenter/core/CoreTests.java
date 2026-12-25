@@ -278,7 +278,57 @@ public final class CoreTests {
             check(cmd(c,START).mode()==CoreService.ModeStatus.NO_TARGET && noTarget.calls.get()==0,"missing EDID target untouched");
         }
     }
+    private static void testDisplayCleanup() throws Exception {
+        var tv=new SystemObservation.Hdmi(7,"local:100");
+        var monitor=new SystemObservation.Hdmi(7,"local:200"); // reused Android display ID
+        var a=new SystemObservation.Displays(true,tv);
+        var b=new SystemObservation.Displays(true,monitor);
+        var offline=new SystemObservation.Displays(true,null);
+        var unknown=new SystemObservation.Displays(false,null);
+        class Switching extends Fake {
+            final java.util.List<String> rows=new java.util.ArrayList<>(java.util.List.of(tv.uniqueId()));
+            boolean marker=true, globalOk=true, safe=true;
+            int writes;
+            SystemObservation.Displays displays=b;
+            Switching(){super(snap(new Display(7,monitor.uniqueId(),2560,1440,60,60),Frontend.EMPTY));}
+            public boolean cleanupPending(){return marker;}
+            public void setCleanupPending(boolean value){marker=value;}
+            int restore(DisplayCleanup.Probe probe) throws Exception {
+                return DisplayCleanup.finish(rows,id->id,probe,(id,target)->{
+                    if(!safe || !id.equals(target.uniqueId()))return false;
+                    writes++;
+                    return rows.remove(id);
+                });
+            }
+            public boolean restoreDisplay() throws Exception {return globalOk && restore(()->displays)>=0;}
+        }
+        Switching p=new Switching();
+        try(CoreService c=new CoreService(p,20)){
+            check(cmd(c,START).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED,"legacy marker still requires explicit cleanup");
+            p.globalOk=false;
+            check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED&&p.marker,"global failure cannot be deferred");
+            p.globalOk=true;p.displays=unknown;
+            check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED&&p.marker,"ambiguous displays block cleanup");
+            p.displays=b;
+            check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.STOPPED&&!p.marker&&p.rows.size()==1&&p.writes==0,"other QHD screen allows stop without losing old TV");
+        }
+        try(CoreService c=new CoreService(p,20)){
+            check(cmd(c,START).state()==State.READY&&p.calls.get()==0,"recreated service ready without QHD mode change");
+            p.rows.add(monitor.uniqueId());
+            check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.STOPPED&&p.rows.equals(java.util.List.of(tv.uniqueId()))&&p.writes==1,"restore only connected monitor");
+        }
+        check(p.restore(()->offline)==1&&p.writes==1,"unplugged journal retained");
+        AtomicInteger reads=new AtomicInteger();
+        check(p.restore(()->reads.getAndIncrement()==0?b:a)==-1&&p.writes==1,"replug during defer requires retry");
+        p.safe=false;
+        check(p.restore(()->a)==-1&&p.rows.size()==1,"busy original TV retains record");
+        p.safe=true;
+        check(p.restore(()->a)==0&&p.rows.isEmpty()&&p.writes==2,"returning TV restored on explicit stop");
+        check(p.restore(()->unknown)==0&&p.writes==2,"repeat cleanup is idempotent");
+    }
+
     private static void testStability() throws Exception {
+        testDisplayCleanup();
         for(int outcome:new int[]{0,1,2}){
             Fake p=new Fake(snap(UHD,Frontend.EMPTY)){
                 public CoreService.ModeReceipt requestPhysicalMode(Snapshot s)throws Exception {
@@ -316,7 +366,7 @@ public final class CoreTests {
         try(CoreService c=new CoreService(p,20)){
             check(cmd(c,STATUS).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED,"recreated core sees incomplete stop");
             p.snapshot=snap(new Display(UHD.id(),"physical:B",1920,1080,60,60),Frontend.LIBRARY);
-            check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED,"different sink cannot complete cleanup");
+            check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED,"unverified platform failure remains blocking");
             p.snapshot=snap(HD,Frontend.GAME);check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED,"game prevents stop cleanup");
             p.snapshot=snap(HD,Frontend.LIBRARY);check(cmd(c,STOP).lifecycle()==CoreService.Lifecycle.STOPPED&&!p.marker,"verified cleanup clears marker");
         }

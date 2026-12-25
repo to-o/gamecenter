@@ -1,1 +1,1 @@
-{"version":"0.5.22-hdmi-hisense","reason":"Add HEC47 exact EDID + 4096x2160 manual bounded replug profile after independently verified 1080p60 timing; preserve original profile and signature."}
+{"version":"0.5.23-display-cleanup","reason":"Scope explicit stop to the attached physical display, preserve offline entries and require verified global cleanup."}

@@ -124,11 +124,16 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         var focus=TvHandoff.onTv(front)?TvHandoff.focus(SystemProbe.read(SystemProbe.Query.INPUT),id):TvHandoff.Focus.UNKNOWN;
         return new CorePolicy.Snapshot(true,true,true,true,expected,front,focus,safe);
     }
+    private volatile int deferredResources;
+    int deferredResources(){return deferredResources;}
     @Override public boolean restoreDisplay() throws Exception {
-        boolean resources=false,vendor=false;
-        try{resources=displayResources.restore();}catch(Exception ignored){}
-        try{vendor=hdmiMode.restore();}catch(Exception ignored){}
-        return resources&&vendor;
+        deferredResources=0;
+        // Global state is never scoped to one display. Release it even if the journal is bad.
+        if(!hdmiMode.restore())return false;
+        int retained=displayResources.restore();
+        if(retained<0)return false;
+        deferredResources=retained;
+        return true;
     }
     @Override public CorePolicy.Snapshot observe() {
         Bundle b=new Bundle();

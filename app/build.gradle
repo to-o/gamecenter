@@ -6,8 +6,8 @@ android {
         applicationId 'io.github.to_o.gamecenter'
         minSdk 30
         targetSdk 36
-        versionCode 41
-        versionName '0.5.22-hdmi-hisense'
+        versionCode 42
+        versionName '0.5.23-display-cleanup'
         def revision = System.getenv('GITHUB_SHA') ?: 'local'
         if (!(revision ==~ /[0-9a-f]{40}|local/)) throw new GradleException('Invalid build revision')
         buildConfigField 'String', 'BUILD_COMMIT', '"' + revision + '"'

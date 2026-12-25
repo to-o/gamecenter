@@ -100,6 +100,8 @@ public final class GameCenterRootService extends RootService {
             CoreIdentity.put(b);
             Task t=lastTask;b.putLong("taskId",t.id());b.putString("taskState",t.state());
             b.putInt("pid",Process.myPid());b.putInt("rootUid",Process.myUid());
+            if(state.lifecycle()==CoreService.Lifecycle.STOPPED)
+                b.putInt("deferredResources",platform.deferredResources());
             b.putString("lifecycle", state.lifecycle().name());
             b.putBoolean("cleanupRequired",state.lifecycle()==CoreService.Lifecycle.CLEANUP_REQUIRED);
             b.putString("foregroundObserver",foreground.health());
