@@ -384,7 +384,35 @@ public final class CoreTests {
         r=new R();r.changeAt=3;check(!CheckedRestore.finish(r,"own",null)&&r.writes==0,"external change before restore keeps row");
         r=new R();r.loseAt=7;check(!CheckedRestore.finish(r,"own",null)&&r.writes==1,"lost identity after write keeps row");
     }
+    private static void testGamePicker() throws Exception {
+        class Probe extends Fake {
+            boolean safe=true;
+            Probe(){super(snap(HD,Frontend.EMPTY));}
+            public boolean allowGameLaunch(Snapshot s){return safe;}
+        }
+        Probe p=new Probe();
+        try(CoreService c=new CoreService(p,20)){
+            long token=cmd(c,START).generation();
+            for(var front:Frontend.values()){
+                p.snapshot=snap(HD,front);
+                boolean ok=false;
+                try{ok=c.submit(PREPARE_GAME,token).get(2,TimeUnit.SECONDS).observation().hdmi().equals(HD);}
+                catch(ExecutionException e){if(!(e.getCause() instanceof IllegalStateException))throw e;}
+                check(ok==(front==Frontend.EMPTY||front==Frontend.LIBRARY),"game preflight front "+front);
+            }
+            for(int i=0;i<5;i++){
+                p.safe=i!=3;
+                p.snapshot=snap(i==0?null:i==1?new Display(HD.id(),"physical:other",1920,1080,60,60):HD,Frontend.EMPTY);
+                if(i==4)cmd(c,STOP);
+                try{c.submit(PREPARE_GAME,i==2?token+1:token).get(2,TimeUnit.SECONDS);throw new AssertionError("unsafe game preflight");}
+                catch(ExecutionException e){check(e.getCause() instanceof IllegalStateException,"reject "+java.util.List.of("disconnect","reused id","old generation","unsafe task","stop").get(i));}
+            }
+            check(p.calls.get()==0,"no privileged launch on game preflight");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        testGamePicker();
         testStability();
         check(ManualRunIntent.allowed(ManualRunIntent.encode(true)), "manual run authorization");
         check(!ManualRunIntent.allowed(ManualRunIntent.encode(false)), "manual stop revokes authorization");

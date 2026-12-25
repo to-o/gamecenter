@@ -8,6 +8,7 @@ import static gamecenter.core.CorePolicy.*;
 /** One serialized coordinator. A privileged host must enforce process-level uniqueness and caller authorization. */
 public final class CoreService implements AutoCloseable {
     public interface Platform {
+        default boolean allowGameLaunch(Snapshot fresh) throws Exception {return false;}
         Snapshot observe() throws Exception;
         default boolean cleanupPending() {return false;}
         default void setCleanupPending(boolean pending) throws Exception {}
@@ -44,7 +45,7 @@ public final class CoreService implements AutoCloseable {
     public enum ModeReceipt { SUBMITTED, ALREADY_PREFERRED, TARGET_CHANGED }
     public enum ModeStatus { UNKNOWN, PHYSICAL_1080P60, NON_4K, NO_TARGET, PROTECTED, REQUESTING, REQUESTED,
         ALREADY_PREFERRED, VERIFIED, NOT_APPLIED, PREFERENCE_NOT_APPLIED, TARGET_CHANGED, REQUEST_BLOCKED, REQUEST_FAILED, REPLUG_ARMED, REPLUG_BLOCKED, REPLUG_EXPIRED, REPLUG_CLEANUP_FAILED }
-    public enum Command { START, STOP, STATUS, OPEN_LIBRARY, RETURN_FOCUS, READ_TV_FOCUS, MANUAL_1080, CONFIRM_REPLUG }
+    public enum Command { PREPARE_GAME, START, STOP, STATUS, OPEN_LIBRARY, RETURN_FOCUS, READ_TV_FOCUS, MANUAL_1080, CONFIRM_REPLUG }
     public enum Lifecycle { STOPPED, RUNNING, CLEANUP_REQUIRED }
     public record Status(State state, String reason, Snapshot observation, Action pending,
                          int attempts, long generation, Lifecycle lifecycle, ModeStatus mode) {}
@@ -102,6 +103,10 @@ public final class CoreService implements AutoCloseable {
                 if(!result.begin())return;
                 try {
                     switch (command) {
+                        case PREPARE_GAME -> {
+                            result.complete(prepareGame(expectedGeneration));
+                            return;
+                        }
                         case START -> {
                             if(status.lifecycle()==Lifecycle.CLEANUP_REQUIRED || platform.cleanupPending()){
                                 active=false;set(State.DEGRADED,"retry stop to finish prior cleanup",null,Action.NONE,0);
@@ -122,6 +127,20 @@ public final class CoreService implements AutoCloseable {
         return result;
     }
     /** User action only. Revalidate identity, never auto-repeat a singleTask launch. */
+    // One-shot read-only preflight. Never authorizes a component or a root activity launch.
+    private Status prepareGame(long expected) {
+        if(!active || closed || !platform.runRequested() || generation!=expected || hdmi.identity==null
+                || status.state()!=State.READY || hdmi.libraryReads!=0 || replugDeadline!=null || replugCleanupFailed)
+            throw new IllegalStateException("stale game selection");
+        try {
+            Snapshot fresh=platform.observe();
+            if(fresh.available() && hdmi.identity.equals(fresh.hdmi().sessionKey())
+                    && (fresh.frontend()==Frontend.EMPTY || fresh.frontend()==Frontend.LIBRARY)
+                    && platform.allowGameLaunch(fresh) && platform.runRequested())
+                return new Status(State.READY,"checked game display",fresh,Action.NONE,0,generation,Lifecycle.RUNNING,reportMode(fresh));
+        } catch(Exception e){throw new IllegalStateException("cannot verify display",e);}
+        throw new IllegalStateException("display occupied or changed");
+    }
     private Status inspectFocus(long expectedGeneration) {
         Status previous=status; Snapshot fresh=null;
         if(active&&!closed&&generation==expectedGeneration&&hdmi.identity!=null){

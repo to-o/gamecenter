@@ -28,6 +28,8 @@ public final class MainActivity extends Activity {
     private ControlCenterView dashboard;
     private DeviceMonitor monitor;
     private CoolerReader cooler;
+    private Button games;
+    private boolean loadingGames;
     private Button connect, refresh, stop, library, restart, mode1080;
     private enum Request { START, STATUS, CACHED, FOCUS_READ, OPEN_LIBRARY, RETURN_FOCUS, MANUAL_1080, CONFIRM_REPLUG }
     private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -164,6 +166,7 @@ public final class MainActivity extends Activity {
         library = dashboard.action("library", "在电视打开花生", v -> query(switch(homeAction(lastSnapshot)){
             case OPEN -> Request.OPEN_LIBRARY; case RETURN -> Request.RETURN_FOCUS; default -> Request.FOCUS_READ;
         }));
+        games = dashboard.action("games", "选择其他游戏", v -> showGames());
         mode1080 = dashboard.action("mode", "切换 1080p60", v -> select1080());
         restart = dashboard.action("restart", "重启核心", v -> stopForRestart(true));
         stop = dashboard.action("stop", "停止并恢复输出", v -> stop());
@@ -183,6 +186,7 @@ public final class MainActivity extends Activity {
         restoreExisting(saved);
     }
     private void renderButtons() {
+        games.setEnabled(!loadingGames&&!busy&&!restartPending&&!awaitingLibrary);
         connect.setEnabled(!requested && !busy && !restartPending);
         refresh.setEnabled(remote != null && !busy && !restartPending);
         String blocked = libraryBlockedBy();
@@ -206,6 +210,79 @@ public final class MainActivity extends Activity {
         dashboard.connection(remote != null, busy || restartPending || (requested && remote == null), confirmedStopped);
         if(remote==null){lastSnapshot=null;awaitingLibrary=false;focusReadPending=false;}
         drainFocusRead();
+    }
+    private void showGames(){
+        if(loadingGames||busy||restartPending)return;
+        loadingGames=true;
+        games.setText("正在读取应用…");
+        renderButtons();
+        worker.execute(()->{
+            java.util.List<GamePicker.Entry> found;
+            try{found=GamePicker.load(this);}catch(RuntimeException e){found=java.util.List.of();}
+            var entries=found;
+            runOnUiThread(()->{
+                if(destroyed)return;
+                loadingGames=false;
+                games.setText("选择其他游戏");
+                renderButtons();
+                if(!visible||isFinishing())return;
+                if(entries.isEmpty()){notice("没有可用的其他桌面应用。");return;}
+                GamePicker.show(this,entries,this::confirmGame);
+            });
+        });
+    }
+    private void notice(String message){
+        output.setText(message);
+        android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_SHORT).show();
+    }
+    private void confirmGame(GamePicker.Entry entry){
+        String reason=libraryBlockedBy();
+        if(reason==null && !"READY".equals(lastSnapshot.getString("state")))
+            reason="请先退出当前游戏，等待电视就绪。";
+        String message=entry.component().getPackageName()+"\n"+(reason==null?
+            "将在当前外接屏打开。部分游戏可能只支持手机屏幕。":reason+"。可先记住选择。");
+        long session=lastSnapshot==null?-1:lastSnapshot.getLong("generation",-1);
+        long bindingId=generation;
+        boolean canSend=reason==null;
+        new android.app.AlertDialog.Builder(this).setTitle(entry.label()).setMessage(message)
+            .setNegativeButton("取消",null).setPositiveButton(canSend?"在电视打开":"记住选择",(dialog,which)->{
+                getPreferences(0).edit().putString("lastChoice",entry.component().flattenToString()).apply();
+                if(!canSend){notice("已记住，下次选择时排在第一位。");return;}
+                if(bindingId!=generation || libraryBlockedBy()!=null || session!=lastSnapshot.getLong("generation",-1)){
+                    notice("电视状态已变，请重新选择。");return;
+                }
+                launchGame(entry,session);
+            }).show();
+    }
+    private void launchGame(GamePicker.Entry entry,long session){
+        var service=remote;
+        long attempt=generation;
+        long startedAt=android.os.SystemClock.elapsedRealtime();
+        busy=true;
+        renderButtons();
+        output.setText("正在核对外接屏和前台游戏…");
+        worker.execute(()->{
+            Bundle received=null;
+            try{received=service.execute("PREPARE_GAME",session);}catch(Exception ignored){}
+            Bundle proof=received;
+            runOnUiThread(()->{
+                if(destroyed||attempt!=generation||remote!=service)return;
+                busy=false;
+                renderButtons();
+                if(!visible || !CoreIdentity.matches(proof) || proof.getLong("generation",-1)!=session
+                        || proof.getInt("launchDisplay",-1)<=1 || android.os.SystemClock.elapsedRealtime()-startedAt>5000){
+                    notice("未能确认电视空闲，请检查连接和前台游戏后重试。");
+                    requestCached();return;
+                }
+                try{
+                    GamePicker.open(this,entry,proof.getInt("launchDisplay"));
+                    output.setText("已请求打开 "+entry.label()+"，请在外接屏确认画面。");
+                }catch(RuntimeException e){
+                    notice("系统或游戏未允许外接启动，请检查应用和 HDMI 连接。");
+                }
+                requestCached();
+            });
+        });
     }
     private void select1080(){
         Bundle selected=lastSnapshot;

@@ -156,6 +156,10 @@ check("super.onStart();started=true;monitor.resume()" in main and "started=false
       and "void onPause()" not in main, "visible unfocused cover may continue existing authorized monitoring; stop retires it")
 busy=monitor.split('b.getBoolean("busy",false)',1)[1].split("long at=",1)[0]
 check("++busyCount>=4" in busy and "handler.postDelayed(next" in busy and "saveAccess" not in busy,"bounded BUSY retry returns without changing grant")
+picker=(app/"java/gamecenter/app/GamePicker.java").read_text()
+check("QUERY_ALL_PACKAGES" not in (app/"AndroidManifest.xml").read_text() and "CATEGORY_LAUNCHER" in picker and "!info.exported" in picker, "only user-visible launcher entries")
+check("setLaunchDisplayId(display)" in picker and "isActivityStartAllowedOnDisplay" in picker and "ProcessBuilder" not in picker and 'service.execute("PREPARE_GAME",session)' in main, "normal UID dispatch after queued preflight")
+check("requireSafe(target,s.frontend())" in platform and "platform.allowGameLaunch(fresh)" in core and 'if(command==CoreService.Command.PREPARE_GAME)b.putInt("launchDisplay",d.id())' in root_service,"game display proof requires current session")
 # The reader uses only JDK APIs; run its production event loop without a phone.
 journal=(app/"java/gamecenter/app/DisplayResourceJournal.java").read_text()
 platform=(app/"java/gamecenter/app/DiagnosticPlatform.java").read_text()

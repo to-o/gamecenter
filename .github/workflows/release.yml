@@ -1,7 +1,7 @@
 name: GameCenter signed release
 on:
   push:
-    branches: ["develop/core-foundation", "candidate/hdmi-dci4k-v0.5.21", "candidate/hdmi-hisense-v0.5.22", "candidate/display-cleanup-v0.5.23"]
+    branches: ["develop/core-foundation", "candidate/hdmi-dci4k-v0.5.21", "candidate/hdmi-hisense-v0.5.22", "candidate/display-cleanup-v0.5.23", "candidate/game-picker-v0.5.24"]
     paths: ["release/candidate-request.json"]
   workflow_dispatch:
 permissions:

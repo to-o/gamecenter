@@ -121,6 +121,7 @@ public final class GameCenterRootService extends RootService {
             if(observation!=null && observation.hdmi()!=null) {
                 // Do not pair a cached receipt with a newer DiagnosticPlatform probe on another thread.
                 var d=observation.hdmi();
+                if(command==CoreService.Command.PREPARE_GAME)b.putInt("launchDisplay",d.id());
                 b.putString("physicalHdmi",d.physicalWidth()+"x"+d.physicalHeight()+" @ "+d.physicalHz()+"Hz");
                 b.putBoolean("physical1080p60",d.physical1080p60());
             } else {
@@ -146,6 +147,7 @@ public final class GameCenterRootService extends RootService {
             authorize();
             if(operation==null||operation.length()>32)throw new IllegalArgumentException("invalid operation");
             return switch(operation){
+                case "PREPARE_GAME" -> query(CoreService.Command.PREPARE_GAME,true,expectedGeneration);
                 case "START" -> query(CoreService.Command.START);
                 case "STOP" -> query(CoreService.Command.STOP);
                 case "OPEN_LIBRARY" -> query(CoreService.Command.OPEN_LIBRARY,true,expectedGeneration);

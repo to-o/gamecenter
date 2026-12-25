@@ -147,7 +147,7 @@ final class ControlCenterView extends LinearLayout {
         if(mainAction) {
             primary.addView(b,new LayoutParams(MATCH,WRAP));
             if(key.equals("start"))start=b;else open=b;
-        } else if(key.equals("mode")){
+        } else if(key.equals("mode")||key.equals("games")){
             addWithGap(controls,b,6);
         } else if(key.equals("stop")){
             // Keep stop reachable even offline so an older daemon can restore its owned mode.
@@ -299,7 +299,7 @@ final class ControlCenterView extends LinearLayout {
             case "CONFIGURING", "RECOVERING" -> "检测中";
             case "READY" -> "服务就绪";
             case "GAMING" -> "游戏中";
-            case "DEGRADED" -> "操作受限";
+            case "DEGRADED" -> "OTHER".equals(front)?"其他应用运行中":"操作受限";
             case "STOPPED" -> "服务已停止";
             default -> stopped?"服务已停止":connected?"正在连接":"未连接 · 状态未知";
         };
@@ -327,7 +327,7 @@ final class ControlCenterView extends LinearLayout {
             case "EMPTY" -> canOpen?"电视空闲，可以打开花生。":"电视已检测到，等待核心就绪。";
             case "LIBRARY" -> "花生游戏库在电视前台。"+MainActivity.focusLabel(data)+"。";
             case "GAME" -> "游戏在电视前台。"+MainActivity.focusLabel(data)+"。";
-            case "OTHER" -> "电视已有应用，请退出后在手机外屏操作。";
+            case "OTHER" -> "外接屏正在显示其他应用，退出后可选择下一个游戏。";
             case "UNKNOWN" -> "前台未确认，暂不启动花生。";
             default -> mismatch?"先在诊断与恢复中重启服务。":
                 cleanup?"点「停止并恢复输出」，或在诊断页重试恢复并重启核心。":

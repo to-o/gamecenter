@@ -1,1 +1,1 @@
-{"version":"0.5.23-display-cleanup","reason":"Scope explicit stop to the attached physical display, preserve offline entries and require verified global cleanup."}
+{"version":"0.5.24-game-picker","reason":"Add a searchable launcher with a session-bound HDMI preflight and normal app permissions."}

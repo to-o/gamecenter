@@ -201,6 +201,13 @@ final class DiagnosticPlatform implements CoreService.Platform, AutoCloseable,
         compatibleSession=compatible;
         return result;
     }
+    @Override public boolean allowGameLaunch(CorePolicy.Snapshot s) throws Exception {
+        if(!manualPermitted())return false;
+        var target=new SystemObservation.Hdmi(s.hdmi().id(),s.hdmi().uniqueId());
+        ExternalDisplayActions.requireSafe(target,s.frontend());
+        return manualPermitted() && new SystemObservation.Displays(true,target).equals(
+            SystemObservation.displays(SystemProbe.read(SystemProbe.Query.DISPLAY)));
+    }
     private boolean manualPermitted(){
         KeyguardManager k=context.getSystemService(KeyguardManager.class);
         return runRequested()&&k!=null&&!k.isKeyguardLocked();
