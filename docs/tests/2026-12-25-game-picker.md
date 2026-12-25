@@ -10,3 +10,9 @@
 - PASS：SM-F7310，备份旧 APK，核对归档和 APK 摘要、包名、版本号及同签名后覆盖安装。安装后回读 0.5.24-game-picker（43）。
 - PASS：Android 查询可见性中 GameCenter 下有 com.cotl.port，MAIN / LAUNCHER 入口为 .MainActivity，系统未将其标为游戏。安装后原前台任务仍为该游戏，未操作其窗口。未观察到旧版 GameCenter 守护进程。
 - NOT TESTED：当时没有外接 HDMI，游戏占用手机前台，未切走游戏进行界面搜索或真实 HDMI 启动。包可见性不证明应用允许外接启动。
+
+## 授权切换后的界面补测
+
+- PASS：进入检查前原游戏已不在前台，桌面处于前台。手机主屏进入 GameCenter，点击「选择其他游戏」，列表显示 CotL 和 com.cotl.port。输入 cotl 后该项成为首行。未在选择器中触发游戏启动。
+- 已按要求从桌面入口打开 CotL，系统前台和焦点窗口均为 com.cotl.port/.MainActivity。任务编号与早先不同，未确认游戏内进度。
+- HDMI 未连接，外接启动、游戏兼容性和手柄操作仍待实测。
